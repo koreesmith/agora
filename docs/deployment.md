@@ -246,7 +246,7 @@ hides Reels.
 
 ### Version
 
-The instance now reports version `5.0.0` in NodeInfo.
+The instance now reports version `5.0.1` in NodeInfo.
 
 ## If the instance freezes (v5.0.0)
 

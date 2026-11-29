@@ -340,6 +340,27 @@ export const federationApi = {
   threadContext:            (postId: string) => api.get(`/federation/posts/${postId}/context`),
 }
 
+// ── Account migration (AGORA-463) ─────────────────────────────────────────────
+// Moving a Fediverse account into this one, and this account out to another.
+export const migrationApi = {
+  // AGORA-465: other accounts you say are also yours (alsoKnownAs).
+  listAliases:  ()                    => api.get('/users/me/aliases'),
+  addAlias:     (handle: string)      => api.post('/users/me/aliases', { handle }),
+  removeAlias:  (actorUrl: string)    => api.delete('/users/me/aliases', { params: { actor_url: actorUrl } }),
+  // AGORA-468: where you stand, and moving away. The server supplies the
+  // warnings so the app and the web say the same thing.
+  moveStatus:   ()                    => api.get('/users/me/move'),
+  startMove:    (handle: string, confirmUsername: string) =>
+                  api.post('/users/me/move', { handle, confirm_username: confirmUsername }),
+  // AGORA-467: the Fediverse accounts you follow, as a Mastodon-format CSV.
+  exportFollowing: ()                 => api.get('/federation/following/export', { responseType: 'blob' }),
+  importFollowing: (file: File)       => {
+    const form = new FormData(); form.append('file', file)
+    return api.post('/federation/following/import', form, { headers: { 'Content-Type': 'multipart/form-data' } })
+  },
+  importStatus: ()                    => api.get('/federation/following/import'),
+}
+
 // ── AT Proto / Bluesky ───────────────────────────────────────────────────────
 export const atprotoApi = {
   // AGORA-195: resolve a Bluesky handle/DID to a live preview (search),

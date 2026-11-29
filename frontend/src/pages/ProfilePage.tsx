@@ -7,7 +7,7 @@ import { useChatStore } from '../store/chat'
 import PostCard from '../components/feed/PostCard'
 import { renderContent, renderName } from '../components/feed/CommentsSection'
 import { handle } from '../utils/handle'
-import { UserPlus, UserCheck, UserX, Clock, Lock, FileText, Images, Globe, Users, X, Bell, BellOff, PenLine, CheckCircle, XCircle, MessageCircle, ShieldOff, Shield, RefreshCw, Flag } from 'lucide-react'
+import { UserPlus, UserCheck, UserX, Clock, Lock, FileText, Images, Globe, Users, X, Bell, BellOff, PenLine, CheckCircle, XCircle, MessageCircle, ShieldOff, Shield, RefreshCw, Flag, ArrowRightCircle } from 'lucide-react'
 import FriendListModal from '../components/common/FriendListModal'
 import ReportModal from '../components/feed/ReportModal'
 import CustomHandle from '../components/common/CustomHandle'
@@ -292,6 +292,26 @@ export default function ProfilePage() {
     )}
     {showReport && <ReportModal userId={profile.id} onClose={() => setShowReport(false)} />}
     <div className="space-y-4">
+      {/* AGORA-471: an account that moved says where, and links there. A friend
+          of an Agora account asks the new one from its own profile. */}
+      {profile.moved_to_actor_url && (
+        <div className="card p-4 border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-900/20 flex items-start gap-3">
+          <ArrowRightCircle size={20} className="text-sky-600 shrink-0 mt-0.5" />
+          <div className="text-sm min-w-0">
+            <p className="font-semibold">
+              {isSelf ? 'You moved this account' : `${profile.display_name || profile.username} has moved`}
+            </p>
+            <p className="text-agora-600 dark:text-agora-300 break-words">
+              {isSelf ? 'It now points to ' : 'Find them at '}
+              {profile.moved_to_username
+                ? <Link to={`/profile/${profile.moved_to_username}`} className="font-medium text-agora-700 dark:text-agora-200 underline">{profile.moved_to_username}</Link>
+                : <a href={profile.moved_to_actor_url} target="_blank" rel="noopener noreferrer" className="font-medium text-agora-700 dark:text-agora-200 underline">{profile.moved_to_handle || profile.moved_to_actor_url}</a>}
+              .
+            </p>
+            {!isSelf && <p className="text-agora-500 text-xs mt-1">Friendships do not move. If you were friends, send a friend request to the new account.</p>}
+          </div>
+        </div>
+      )}
       {/* Cover + avatar */}
       <div className="card overflow-hidden">
         <div className="h-32 bg-gradient-to-r from-agora-300 to-agora-500 dark:from-agora-700 dark:to-agora-900">

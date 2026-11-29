@@ -5,12 +5,13 @@ import { useAuthStore } from '../store/auth'
 import { usersApi, authApi, notificationsApi, blocksApi, hiddenPostsApi, keywordMutesApi } from '../api'
 import CoverPhoto from '../components/common/CoverPhoto'
 import CustomDomainPanel from '../components/common/CustomDomainPanel'
+import AccountMigrationPanel from '../components/common/AccountMigrationPanel'
 
 export default function SettingsPage() {
   const { user, updateUser, logout } = useAuthStore()
   const qc = useQueryClient()
   const [searchParams] = useSearchParams()
-  const [tab, setTab] = useState<'profile'|'account'|'privacy'|'notifications'|'fediverse'|'bluesky'|'data'|'blocked'|'content'>(
+  const [tab, setTab] = useState<'profile'|'account'|'privacy'|'notifications'|'fediverse'|'bluesky'|'migration'|'data'|'blocked'|'content'>(
     (searchParams.get('tab') as any) || 'profile'
   )
 
@@ -258,7 +259,7 @@ export default function SettingsPage() {
 
   // AGORA-457: 'content' holds what shapes your timeline (muted keywords, hidden
   // posts) and is where further timeline controls belong. Blocked is people only.
-  const tabs = ['profile','account','privacy','content','notifications','fediverse','bluesky','data','blocked'] as const
+  const tabs = ['profile','account','privacy','content','notifications','fediverse','bluesky','migration','data','blocked'] as const
 
   return (
     <div className="space-y-4">
@@ -510,6 +511,9 @@ export default function SettingsPage() {
         <CustomDomainPanel />
         </div>
       )}
+
+      {/* AGORA-471: moving to and from this account */}
+      {tab === 'migration' && <AccountMigrationPanel />}
 
       {tab === 'data' && (
         <div className="space-y-4">

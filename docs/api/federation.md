@@ -178,6 +178,30 @@ Flips per-account notification opt-in (AGORA-166) — independent of the account
 
 **Response 200:** `{ "notify": true }`. **Response 404** if the follow doesn't belong to the caller.
 
+### `GET /federation/following/export`
+
+The caller's accepted Fediverse follows as a Mastodon-format CSV (AGORA-467): `Account address,Show boosts,Notify on new posts,Languages`, one row per account. Follows still waiting for approval are left out. Sent as `text/csv` with `Content-Disposition: attachment; filename="following_accounts.csv"`.
+
+### `POST /federation/following/import`
+
+A follow list as multipart form field `file`: a Mastodon export, with or without its header row. Queued and worked through in the background, one account at a time. Up to 20,000 accounts and 5 MB. One import at a time per member (**409** while one runs), five uploads a hour (**429**). **Response 202:** `{ "id": "uuid", "total": 12 }`. **Response 400** with a reason for a file that is empty, too large, or another kind of Mastodon export.
+
+### `GET /federation/following/import`
+
+The report of the caller's latest import. **Response 200:** `{ "import": null }` or
+
+```json
+{
+  "import": {
+    "id": "uuid", "created_at": "timestamp", "finished_at": "timestamp", "running": false, "total": 12,
+    "counts": { "followed": 8, "requested": 2, "already": 1, "not_found": 1 },
+    "requested": [{ "acct": "name@server" }],
+    "problems": [{ "acct": "name@server", "result": "not_found", "detail": "Could not find that account." }]
+  }
+}
+```
+`counts` keys are `queued`, `followed`, `requested` (a locked account, waiting for approval), `already`, `skipped`, `not_found`, `failed` and `invalid`. `requested` and `problems` carry up to 500 rows each. Only the latest few imports are kept.
+
 ### `GET /federation/search?q=...`
 
 Searches local public users. Used by other Agora instances resolving who to friend.

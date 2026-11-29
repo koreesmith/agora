@@ -138,6 +138,56 @@ docker compose up -d --build
 
 Migrations run automatically on startup via `db.Migrate()`.
 
+## Upgrading to v6.0.0
+
+v6.0.0 adds account migration: members can bring a Mastodon (or other Fediverse)
+account into Agora with its followers, move an Agora account to another account,
+and carry the list of who they follow across. Back up `./data/postgres` and
+`./data/uploads` first, then update as above.
+
+There is nothing to configure: no new setting in `.env` and no change to the
+compose file. The features need ActivityPub on (Admin, Fediverse), as the rest of
+federation does.
+
+### Database changes
+
+Nothing to run. The startup migration adds three tables (`user_aliases`,
+`follow_imports`, `follow_import_rows`) and a few columns: `moved_to_actor_url`,
+`moved_to_handle` and `moved_at` on `users`, and `moved_from_actor_url` on
+`ap_following`. See [Database Schema](database.md).
+
+### Follow-list imports run in the background
+
+A member's follow list is worked through one account at a time, about three a
+second, so a long list takes a while and sends little traffic to other servers.
+The queue is kept in the database, so a restart carries an import on where it
+stopped. Imports are limited to 20,000 accounts and 5 MB a file, one at a time per
+member.
+
+### A moved account is a redirect
+
+When a member moves away, their Agora account stays as a redirect to the new one.
+It sends nothing new to the Fediverse and turns away new followers, and it
+keeps answering with where it went. **Do not delete it, and ask members not to**:
+a deleted account stops answering, and servers that have not yet moved their
+followers can no longer find the new account. A member's Bluesky account stops
+receiving posts after a move, but its identity is left in place.
+
+The queries for finding moved accounts and undelivered moves are in
+[Federation Service](backend/federation.md#operating-it), along with a live test
+plan for trying it against a real Mastodon instance.
+
+### Mobile app
+
+The v6.0.0 app has no native changes. Everything it needs is already in the
+v5.0.0 build, so an over-the-air update is enough if you use them. The follow list
+is pasted into the app rather than chosen as a file, because a file picker would
+need a new native build.
+
+### Version
+
+The instance now reports version `6.0.0` in NodeInfo.
+
 ## Upgrading to v5.0.0
 
 v5.0.0 adds Reels: a full-screen feed of short videos and a way to make them.

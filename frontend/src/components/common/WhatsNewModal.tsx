@@ -2,9 +2,9 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { X } from 'lucide-react'
 
-// AGORA-448: moved on for v5.0.0 so members who dismissed the v4.1.0 list see
+// AGORA-473: moved on for v6.0.0 so members who dismissed the v5.0.0 list see
 // the new one once.
-const SEEN_KEY = 'agora_seen_v5_0_0'
+const SEEN_KEY = 'agora_seen_v6_0_0'
 
 // AGORA-388: a brand-new account has just been through the getting started
 // wizard, so the auto-shown What's New would only repeat it. Finishing or
@@ -16,60 +16,30 @@ export function markWhatsNewSeen() {
 
 const FEATURES = [
   {
-    emoji: '🎬',
-    title: 'Reels',
-    desc: 'Watch short videos one after another. Following shows reels from the people you follow, and Discover shows reels from around the network. Videos you have already watched are skipped.',
-    link: '/reels',
-    linkText: 'Watch Reels →',
+    emoji: '🔀',
+    title: 'Move to Agora',
+    desc: 'Bring a Mastodon or other Fediverse account here, with its followers. Add your old account in Settings, then start the move from it.',
+    link: '/settings?tab=migration',
+    linkText: 'Open Migration →',
   },
   {
-    emoji: '🎥',
-    title: 'Make a reel',
-    desc: 'Record a video or choose one, trim it, pick the cover frame and post it. Reels also reach the Fediverse, where other apps show them as videos.',
-    link: '/reels',
-    linkText: 'Make a reel →',
+    emoji: '📤',
+    title: 'Move away',
+    desc: 'Move your Agora account to another account on the Fediverse. You are shown what the move costs before you confirm, and this account stays as a redirect to the new one.',
+    link: '/settings?tab=migration',
+    linkText: 'Open Migration →',
   },
   {
-    emoji: '📌',
-    title: 'Pinned posts',
-    desc: 'Pin up to three of your own posts to the top of your profile. Use the menu on a post to pin or unpin it.',
-    link: null,
-    linkText: null,
+    emoji: '📋',
+    title: 'Keep who you follow',
+    desc: 'Import the accounts you follow from a Mastodon export and watch it work through the list. Export your own list to take it somewhere else.',
+    link: '/settings?tab=migration',
+    linkText: 'Import a list →',
   },
   {
-    emoji: '💬',
-    title: 'Notifications jump to the comment',
-    desc: 'Tap a notification about a comment and the post opens at that comment, highlighted, even in a long thread.',
-    link: '/notifications',
-    linkText: 'Open Notifications →',
-  },
-  {
-    emoji: '⚡',
-    title: 'Reactions show instantly',
-    desc: 'Reactions on posts and comments appear the moment you pick them, and the timeline stays where it is. If one cannot be saved, it goes back and says so.',
-    link: null,
-    linkText: null,
-  },
-  {
-    emoji: '⏩',
-    title: 'Skip and seek in reels',
-    desc: 'Tap a reel for back and forward 10 seconds, and drag the bar at the bottom to jump around the video.',
-    link: '/reels',
-    linkText: 'Watch Reels →',
-  },
-  {
-    emoji: '🗂️',
-    title: 'Content settings',
-    desc: 'Muted keywords and hidden posts now live together under Settings, Content.',
-    link: '/settings?tab=content',
-    linkText: 'Open Content settings →',
-  },
-  {
-    emoji: '📝',
-    title: 'Drafts',
-    desc: 'Save a post to finish later. Use Save draft in the composer, then pick it from Drafts when you are ready. Drafts are kept for 90 days.',
-    link: null,
-    linkText: null,
+    emoji: '➡️',
+    title: 'When someone you follow moves',
+    desc: 'You follow their new account automatically and get a notification saying where they went. Friendships do not move, so if a friend moves to a new Agora account, send the new one a friend request.',
   },
 ]
 
@@ -114,7 +84,7 @@ export default function WhatsNewModal({ forceShow, onClose }: Props = {}) {
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-6 pb-3">
           <div>
-            <div className="text-xs font-semibold text-agora-500 uppercase tracking-wide mb-1">v5.0.0</div>
+            <div className="text-xs font-semibold text-agora-500 uppercase tracking-wide mb-1">v6.0.0</div>
             <h2 className="text-xl font-bold text-agora-900 dark:text-agora-100">What's New in Agora</h2>
           </div>
           <button onClick={dismiss} className="text-agora-400 hover:text-agora-600 transition-colors ml-4 flex-shrink-0">

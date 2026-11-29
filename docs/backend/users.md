@@ -123,6 +123,14 @@ Returns up to 10 users matching the query by username or display name. Used for 
 
 Subscribe/unsubscribe to notifications when the given user creates a post.
 
+### `ListAliases` / `AddAlias` / `RemoveAlias` (AGORA-465)
+
+The other accounts the caller says are also theirs, published as `alsoKnownAs` on their actor. `AddAlias` asks the federation service (`LookupAliasTarget`) to resolve the handle and confirm it is a person, then adds it in a transaction that locks the caller's row, so the cap of four holds under concurrent adds. A `*federation.AliasError` carries a reason safe to show; anything else is logged and answered with a generic 502. Limited per account (20 a hour). See [Federation Service](federation.md#account-migration-agora-463).
+
+### `GetMove` / `StartMove` (AGORA-468)
+
+`GetMove` returns where the caller stands and the warnings to show, built by the federation service so every client says the same thing. `StartMove` requires the caller to type their own username, then asks the federation service to move the account. A `*federation.MoveError` carries a reason safe to show. Limited per account (10 a hour).
+
 ## Background Job: StartDeletionCleanup
 
 Runs periodically, finds users where `deletion_requested_at + grace_days < now`, and deletes them. Cascades to posts, friendships, messages, etc.

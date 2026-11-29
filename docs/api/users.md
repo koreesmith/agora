@@ -77,6 +77,45 @@ Subscribe to post notifications for a user.
 Unsubscribe from post notifications.
 **Response 204**
 
+## `GET /api/users/me/aliases`
+The other accounts the caller says are also theirs, published as `alsoKnownAs` on their actor (AGORA-465). The first half of a Fediverse move.
+
+**Response 200:** `{ "aliases": [{ "actor_url": "https://...", "handle": "name@server" }], "max": 4 }`
+
+## `POST /api/users/me/aliases`
+**Body:** `{ "handle": "name@server" }` (a leading `@` is fine). Resolves the handle with WebFinger, fetches the actor (signed as the caller, with the ActivityPub `Accept` header) and requires a Person. Adding the same account twice changes nothing. Limited to 20 a hour per account.
+
+**Response 200:** the same shape as `GET`. **Response 400** with a reason safe to show (unknown account, not a person, this account, limit reached). **Response 502** if the other server could not be reached.
+
+## `DELETE /api/users/me/aliases?actor_url=...`
+Removes an alias. **Response 200:** the remaining list. **Response 404** if it is not an alias of the caller.
+
+## `GET /api/users/me/move`
+Where the caller stands on moving their account (AGORA-468).
+
+**Response 200:**
+```json
+{
+  "moved": false,
+  "moved_to_actor_url": "https://...",
+  "moved_to_handle": "name@server",
+  "moved_at": "timestamp",
+  "can_move": true,
+  "next_move_allowed_at": "timestamp",
+  "your_handle": "username@this-instance",
+  "username": "username",
+  "warnings": [{ "id": "people", "text": "..." }]
+}
+```
+`warnings` is what to show before the confirm button, so the web and the app say the same thing. Its ids are `people`, `follows`, `posts`, `friends`, `bluesky` (only when the account has Bluesky on), `keep` and `limit`. The `moved_*` and `next_move_allowed_at` fields appear once the account has moved.
+
+## `POST /api/users/me/move`
+Moves the account to another Fediverse account, leaving this one as a redirect.
+
+**Body:** `{ "handle": "name@server", "confirm_username": "the caller's own username" }`. The new account must already list this one in its `alsoKnownAs`. One move in 30 days. Limited to 10 a hour per account.
+
+**Response 200:** the same body as `GET /api/users/me/move`. **Response 400** with a reason safe to show: the username does not match, the new account does not list this one as an alias (the message names the handle to add), a move too soon, an unknown or non-person account, an account on this instance, a blocked server. **Response 502** if the other server could not be reached.
+
 ---
 
 ## Profile Object
@@ -106,6 +145,9 @@ Unsubscribe from post notifications.
   "is_blocked": false,
   "email_verified": true,
   "deletion_requested_at": "timestamp",
+  "moved_to_actor_url": "string, only for an account that has moved (AGORA-466, 468)",
+  "moved_to_handle": "string, only for a local account that has moved",
+  "moved_to_username": "string, only when the account it moved to is cached here too; link to /profile/<it>",
   "created_at": "timestamp"
 }
 ```

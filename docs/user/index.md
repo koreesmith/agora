@@ -31,6 +31,7 @@ Welcome to Agora, a private, federated social network built for the people you a
 ## The Fediverse & Bluesky
 
 - [Following Mastodon and other Fediverse accounts](fediverse.md)
+- [Moving to or from Agora, and keeping who you follow](moving-accounts.md)
 - [Following Bluesky accounts](bluesky.md)
 - [Using your own domain as your handle](custom-domain.md)
 

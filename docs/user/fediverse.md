@@ -13,6 +13,8 @@ Agora speaks **ActivityPub**, the protocol behind Mastodon and the rest of the "
 - **You can @mention Fediverse accounts.** Type `@someone@instance.social` in a post or comment and, if that account can be resolved, they'll get a real notification on their own server, whether or not you follow them or are replying to them.
 - **Mastodon custom emoji render properly.** A `:shortcode:` in a Mastodon user's display name, bio, or post shows as the actual inline image they intended, not literal text.
 
+> Coming from Mastodon, or going to it? You can move your account with its followers: see [Moving Accounts](moving-accounts.md).
+
 ## Turning it off
 
 Fediverse federation is **on by default** but fully optional, with two levels of control:

@@ -41,6 +41,10 @@ type fedSender interface {
 	// AGORA-381: re-fetch a remote account's profile now rather than waiting
 	// for the hourly sync, for a picture or name that looks out of date.
 	RefreshRemoteProfile(remoteUserID string) error
+	// AGORA-465: resolve a typed name@server to the actor URL it points at and
+	// confirm it is a person's account. A *federation.AliasError carries a
+	// reason that is safe to show the member; any other error is not.
+	LookupAliasTarget(userID, handle string) (actorURL, canonicalHandle string, err error)
 }
 
 // atprotoSyncer mirrors fedSender's role for the AT Proto side (AGORA-189):
@@ -88,6 +92,11 @@ func (s *Service) SetAtproto(a atprotoSyncer) { s.atproto = a }
 
 func RegisterRoutes(r chi.Router, s *Service) {
 	r.Patch("/users/me",                s.UpdateProfile)
+	// AGORA-465: adding an alias makes outbound requests on the member's
+	// behalf, so it is limited per account rather than per address.
+	r.Get("/users/me/aliases",          s.ListAliases)
+	r.With(limitAliasLookups()).Post("/users/me/aliases", s.AddAlias)
+	r.Delete("/users/me/aliases",       s.RemoveAlias)
 	r.Post("/users/me/avatar",          s.UploadAvatar)
 	r.Post("/users/me/cover",           s.UploadCover)
 	r.Get("/users/me/export",           s.ExportData)

@@ -1991,4 +1991,18 @@ var schema = []string{
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 	)`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_keyword_mutes_user_keyword ON keyword_mutes(user_id, lower(keyword))`,
+
+	// AGORA-465: the other accounts a member says are also theirs, published
+	// as alsoKnownAs on their actor. It is the first half of a Fediverse move:
+	// a server only moves its followers to a new account that names the old
+	// one here. A table rather than an array column so the limit and the
+	// duplicate check can be enforced by the database. handle is what the
+	// member typed and the server resolved (name@host), kept for display.
+	`CREATE TABLE IF NOT EXISTS user_aliases (
+		user_id    UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		actor_url  TEXT        NOT NULL,
+		handle     TEXT        NOT NULL DEFAULT '',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (user_id, actor_url)
+	)`,
 }

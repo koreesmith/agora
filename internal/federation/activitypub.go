@@ -415,6 +415,11 @@ func (s *Service) writeActorObject(w http.ResponseWriter, r *http.Request, handl
 		// gate" and treats the follow as done the moment it's sent.
 		"manuallyApprovesFollowers": u.Private,
 	}
+	// AGORA-465: published on the identity-only document too, since a private
+	// profile has to be movable to as well. It names accounts, not content.
+	if aka := s.aliasURLs(u.ID); len(aka) > 0 {
+		obj["alsoKnownAs"] = aka
+	}
 	if full {
 		obj["name"] = u.DisplayName
 		obj["summary"] = u.Bio
@@ -506,6 +511,9 @@ func (s *Service) BroadcastActorUpdate(userID string) {
 			"publicKeyPem": pubPEM,
 		},
 		"manuallyApprovesFollowers": u.Private,
+	}
+	if aka := s.aliasURLs(u.ID); len(aka) > 0 {
+		person["alsoKnownAs"] = aka
 	}
 	if u.AvatarURL != "" {
 		person["icon"] = map[string]string{"type": "Image", "url": s.absoluteURL(u.AvatarURL)}
@@ -3506,6 +3514,8 @@ func pageSlugFromActorURL(u, instanceDomain string) string {
 // we're just resolving their inbox (Follow accept) or creating a full
 // remote-user stub for them (inbound replies).
 type remoteActorProfile struct {
+	// AGORA-465: the ActivityStreams actor type ("Person", "Service", ...).
+	Type              string
 	Inbox             string
 	PreferredUsername string
 	Name              string
@@ -3759,6 +3769,7 @@ func doActorProfileFetch(req *http.Request) (*remoteActorProfile, error) {
 		return nil, fmt.Errorf("actor fetch returned %d", resp.StatusCode)
 	}
 	var actor struct {
+		Type              string `json:"type"`
 		Inbox             string `json:"inbox"`
 		PreferredUsername string `json:"preferredUsername"`
 		Name              string `json:"name"`
@@ -3794,6 +3805,7 @@ func doActorProfileFetch(req *http.Request) (*remoteActorProfile, error) {
 		return nil, fmt.Errorf("actor has no inbox")
 	}
 	return &remoteActorProfile{
+		Type:              actor.Type,
 		Inbox:             actor.Inbox,
 		PreferredUsername: actor.PreferredUsername,
 		Name:              actor.Name,

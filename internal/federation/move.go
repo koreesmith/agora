@@ -107,7 +107,30 @@ func (s *Service) handleInboundMove(verifiedActor, activityActor string, objectR
 		}
 	}
 
+	// Cache the old account if it is not already, so there is a profile to mark
+	// and to name in the notification.
+	oldStubID, _ := s.upsertRemoteAPUser(oldURL, oldProfile)
 	s.db.Exec(`UPDATE users SET moved_to_actor_url = $2 WHERE ap_actor_url = $1 AND is_remote = true`, oldURL, newURL)
+
+	// AGORA-469: tell everyone who follows the old account or is its friend.
+	// A friendship cannot move with it, so a friend needs to know to ask again.
+	recipients := make([]string, 0, len(follows))
+	for _, f := range follows {
+		recipients = append(recipients, f.userID)
+	}
+	recipients = append(recipients, s.localFriendsOf(s.remoteUserIDForActor(oldURL))...)
+	newHandle := ""
+	if newLocal {
+		newHandle = usernameFromActorURL(newURL, s.cfg.InstanceDomain) + "@" + domainFromURL(s.cfg.InstanceDomain)
+	} else {
+		name := newProfile.PreferredUsername
+		if name == "" {
+			name = "account"
+		}
+		newHandle = name + "@" + domainFromURL(newURL)
+	}
+	s.notifyMoved(oldStubID, recipients, newHandle)
+
 	if newLocal {
 		// Following a local account is a friendship here, which a Move cannot
 		// create on anyone's behalf. The old account is marked as moved above.

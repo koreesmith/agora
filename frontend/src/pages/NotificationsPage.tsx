@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { notificationsApi, friendsApi } from '../api'
 import { formatDistanceToNow } from 'date-fns'
-import { Bell, Heart, MessageCircle, UserPlus, UserCheck, UserX, Repeat2, Users, CheckCircle, XCircle, PenLine, ShieldAlert, BookOpen, Globe, Cloud, AlertCircle } from 'lucide-react'
+import { Bell, Heart, MessageCircle, UserPlus, UserCheck, UserX, Repeat2, Users, CheckCircle, XCircle, PenLine, ShieldAlert, BookOpen, Globe, Cloud, AlertCircle, ArrowRightCircle } from 'lucide-react'
 import FriendListModal from '../components/common/FriendListModal'
 import { renderName } from '../components/feed/CommentsSection'
 import { REACTION_MAP } from '../utils/reactions'
@@ -41,6 +41,8 @@ const typeIcon: Record<string, React.ReactNode> = {
   // the precedent that near-related types can look alike.
   fediverse_follow:      <UserPlus size={16} className="text-sky-500" />,
   atproto_follow:        <UserPlus size={16} className="text-sky-500" />,
+  // AGORA-469: someone you follow or are friends with moved to a new account.
+  account_moved:         <ArrowRightCircle size={16} className="text-sky-500" />,
 
   // AGORA-314: admin-attention type, so it takes the amber tint new_report
   // and waitlist_join use rather than the sky one the "from another network"
@@ -102,6 +104,8 @@ const notifText: Record<string, string> = {
   atproto_post:          'posted something new on Bluesky',
   fediverse_follow:      'followed you from the fediverse',
   atproto_follow:        'followed you on Bluesky',
+  // AGORA-469: the new account's handle follows, from the notification's data.
+  account_moved:         'moved to',
 }
 
 function notifTarget(n: any): string | null {
@@ -114,6 +118,8 @@ function notifTarget(n: any): string | null {
     // already resolves.
     case 'fediverse_follow':
     case 'atproto_follow':
+    // AGORA-469: the old account's profile says where it went and links there.
+    case 'account_moved':
       return n.actor_username ? `/profile/${n.actor_username}` : null
     // AGORA-460: a notification about a comment opens the post at that comment.
     case 'comment_like':
@@ -343,7 +349,7 @@ function NotifBody({ n }: { n: any }) {
     <div className="flex-1 min-w-0">
       <p className="text-sm">
         <span className="font-semibold">{actorText}</span>
-        {' '}{notifText[n.type] || ''}{reactionEmoji}
+        {' '}{notifText[n.type] || ''}{reactionEmoji}{n.type === 'account_moved' && n.data ? ` ${n.data}` : ''}
       </p>
       <p className="text-xs text-agora-400 mt-0.5">
         {formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}

@@ -2005,4 +2005,12 @@ var schema = []string{
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		PRIMARY KEY (user_id, actor_url)
 	)`,
+
+	// AGORA-466: when someone a member follows moves to a new account, the
+	// follow is re-pointed. The new row remembers which follow it replaces, so
+	// the old one can be dropped once the new account has accepted (a locked
+	// account answers later, and until then the member keeps the old follow).
+	`ALTER TABLE ap_following ADD COLUMN IF NOT EXISTS moved_from_actor_url TEXT NOT NULL DEFAULT ''`,
+	// AGORA-466: a cached remote account that has verifiably moved, and where.
+	`ALTER TABLE users ADD COLUMN IF NOT EXISTS moved_to_actor_url TEXT NOT NULL DEFAULT ''`,
 }

@@ -1324,6 +1324,9 @@ func (s *Service) handleStandardInbox(w http.ResponseWriter, r *http.Request, bo
 		// verifiedActor is who signed; this is who acted, and for a forward
 		// they differ.
 		Actor string `json:"actor"`
+		// AGORA-466: where a Move says the account went. A URL, or an object
+		// with an id, so kept raw.
+		Target json.RawMessage `json:"target"`
 	}
 	if err := json.Unmarshal(body, &a); err != nil {
 		writeError(w, 400, "invalid activity")
@@ -1395,6 +1398,8 @@ func (s *Service) handleStandardInbox(w http.ResponseWriter, r *http.Request, bo
 		}
 	case "Block":
 		s.handleInboundBlock(verifiedActor, a.Object)
+	case "Move":
+		s.handleInboundMove(verifiedActor, a.Actor, a.Object, a.Target)
 	case "Accept":
 		s.handleInboundAcceptFollow(verifiedActor, a.Object)
 	case "Reject":
@@ -1766,6 +1771,9 @@ func (s *Service) handleInboundAcceptFollow(verifiedActor string, objectRaw json
 		return
 	}
 	s.db.Exec(`UPDATE ap_following SET accepted = true WHERE follower_user_id = $1 AND followed_actor_url = $2`, userID, verifiedActor)
+	// AGORA-466: if this follow replaces one on an account that moved, the old
+	// one can go now.
+	s.finishMovedFollow(userID, verifiedActor)
 
 	// AGORA-329: an Accept whose inner Follow carries the friend-request marker
 	// is the far side accepting a friendship, not merely confirming a follow.
@@ -3516,6 +3524,10 @@ func pageSlugFromActorURL(u, instanceDomain string) string {
 type remoteActorProfile struct {
 	// AGORA-465: the ActivityStreams actor type ("Person", "Service", ...).
 	Type              string
+	// AGORA-466: the two sides of a Fediverse move. The new account lists the
+	// old one in AlsoKnownAs, and the old one points at the new in MovedTo.
+	AlsoKnownAs []string
+	MovedTo     string
 	Inbox             string
 	PreferredUsername string
 	Name              string
@@ -3769,8 +3781,11 @@ func doActorProfileFetch(req *http.Request) (*remoteActorProfile, error) {
 		return nil, fmt.Errorf("actor fetch returned %d", resp.StatusCode)
 	}
 	var actor struct {
-		Type              string `json:"type"`
-		Inbox             string `json:"inbox"`
+		Type string `json:"type"`
+		// AGORA-466: a single URL or a list, since the spec allows either.
+		AlsoKnownAs apURLList `json:"alsoKnownAs"`
+		MovedTo     string    `json:"movedTo"`
+		Inbox       string    `json:"inbox"`
 		PreferredUsername string `json:"preferredUsername"`
 		Name              string `json:"name"`
 		Summary           string `json:"summary"`
@@ -3806,6 +3821,8 @@ func doActorProfileFetch(req *http.Request) (*remoteActorProfile, error) {
 	}
 	return &remoteActorProfile{
 		Type:              actor.Type,
+		AlsoKnownAs:       actor.AlsoKnownAs,
+		MovedTo:           actor.MovedTo,
 		Inbox:             actor.Inbox,
 		PreferredUsername: actor.PreferredUsername,
 		Name:              actor.Name,

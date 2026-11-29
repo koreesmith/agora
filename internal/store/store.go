@@ -2044,4 +2044,39 @@ var schema = []string{
 	// rule is measured from.
 	`ALTER TABLE users ADD COLUMN IF NOT EXISTS moved_at TIMESTAMPTZ`,
 	`ALTER TABLE users ADD COLUMN IF NOT EXISTS moved_to_handle TEXT NOT NULL DEFAULT ''`,
+
+	// AGORA-470: posts brought in from a Mastodon archive. import_source_id is
+	// the status's id on the old server, so importing the same archive twice
+	// cannot create a post twice; '' for every post that was not imported.
+	`ALTER TABLE posts ADD COLUMN IF NOT EXISTS import_source_id TEXT NOT NULL DEFAULT ''`,
+	`CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_import_source ON posts(author_id, import_source_id) WHERE import_source_id <> ''`,
+	// One archive a member uploaded and how each post in it went. The rows are
+	// the work queue as well as the report: a long import is worked through
+	// slowly in the background. skipped counts what was left out on purpose
+	// (boosts, replies, non-public posts), by reason, without a row each.
+	`CREATE TABLE IF NOT EXISTS post_imports (
+		id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+		user_id     UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		status      TEXT        NOT NULL DEFAULT 'extracting',
+		message     TEXT        NOT NULL DEFAULT '',
+		skipped     JSONB       NOT NULL DEFAULT '{}',
+		created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		finished_at TIMESTAMPTZ
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_post_imports_user ON post_imports(user_id, created_at DESC)`,
+	// One unfinished import a member at a time, decided by the database.
+	`CREATE UNIQUE INDEX IF NOT EXISTS idx_post_imports_one_running ON post_imports(user_id) WHERE status IN ('extracting', 'running')`,
+	`CREATE TABLE IF NOT EXISTS post_import_rows (
+		import_id    UUID        NOT NULL REFERENCES post_imports(id) ON DELETE CASCADE,
+		position     INT         NOT NULL,
+		source_id    TEXT        NOT NULL,
+		published    TEXT        NOT NULL DEFAULT '',
+		content_html TEXT        NOT NULL DEFAULT '',
+		summary      TEXT        NOT NULL DEFAULT '',
+		attachments  JSONB       NOT NULL DEFAULT '[]',
+		result       TEXT        NOT NULL DEFAULT 'queued',
+		detail       TEXT        NOT NULL DEFAULT '',
+		PRIMARY KEY (import_id, position)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_post_import_rows_queued ON post_import_rows(import_id, position) WHERE result = 'queued'`,
 }

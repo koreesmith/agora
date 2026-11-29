@@ -125,6 +125,7 @@ Migrations run automatically at startup via `store.Migrate()` in `internal/store
 | `remote_post_cid` | text | Record CID, paired with `remote_post_id` to make a full AT Proto strong-ref (Bluesky-origin posts only) |
 | `remote_instance` | text | Domain of remote instance — literal `bsky.app` for Bluesky |
 | `emojis` | jsonb | Resolved Mastodon custom-emoji shortcode → image URL map for this post's content (default `{}`) |
+| `import_source_id` | text | For a post imported from a Mastodon archive (AGORA-470), the status's id on the old server, `''` otherwise. Unique with `author_id` when set, so an archive cannot be imported twice |
 | `edited_at` | timestamptz | |
 | `deleted_at` | timestamptz | Soft delete |
 | `created_at` | timestamptz | |
@@ -427,6 +428,10 @@ Other accounts a local user says are also theirs, published as `alsoKnownAs` (AG
 ### `follow_imports` / `follow_import_rows`
 
 A follow list a member uploaded and how each line went (AGORA-467). `follow_imports`: `id` uuid PK, `user_id` FK→users (cascade), `created_at`, `finished_at` (null while it runs). `follow_import_rows`: `import_id` FK (cascade), `position`, `acct`, `notify`, `result` (`queued`, `followed`, `requested`, `already`, `skipped`, `not_found`, `failed`, `invalid`), `detail`. **Primary key:** `(import_id, position)`. The rows are the work queue and the report, so an import resumes after a restart. Only the latest three imports per member are kept.
+
+### `post_imports` / `post_import_rows`
+
+A Mastodon archive a member uploaded and how each post in it went (AGORA-470). `post_imports`: `id` uuid PK, `user_id` FK→users (cascade), `status` (`extracting`, `running`, `done`, `failed`), `message` (why it failed), `skipped` jsonb (what was left out on purpose, by reason, without a row each), `created_at`, `finished_at`. A unique index allows one unfinished import per user. `post_import_rows`: `import_id` FK (cascade), `position`, `source_id`, `published`, `content_html`, `summary`, `attachments` jsonb, `result` (`queued`, `imported`, `already`, `skipped`, `failed`), `detail`. **Primary key:** `(import_id, position)`. The rows are the work queue and the report. See [Post History Import](backend/postimport.md).
 
 ### `ap_delivery_queue` / `page_ap_delivery_queue` / `instance_ap_delivery_queue`
 

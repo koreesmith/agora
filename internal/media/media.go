@@ -380,6 +380,15 @@ func (s *Service) SaveUpload(r *http.Request, category, _ string) (string, error
 		return "", fmt.Errorf("file is too large (max 50 MB) — try reducing the image size before uploading")
 	}
 
+	return s.SaveImageBytes(data, header.Filename, category)
+}
+
+// SaveImageBytes runs an image through the same processing as an upload (HEIC
+// conversion, orientation, resizing, re-encoding) and stores it, returning its
+// /uploads/ path. SaveUpload reads the file from a request and calls this; the
+// post history import (AGORA-470) calls it for pictures taken from an archive,
+// so an imported picture is treated exactly like a posted one.
+func (s *Service) SaveImageBytes(data []byte, origName, category string) (string, error) {
 	// HEIC/HEIF — convert to JPEG transparently using heif-convert
 	var contentType string
 	if isHEIC(data) {
@@ -394,7 +403,7 @@ func (s *Service) SaveUpload(r *http.Request, category, _ string) (string, error
 	}
 
 	if !strings.HasPrefix(contentType, "image/") {
-		ext := strings.ToLower(filepath.Ext(header.Filename))
+		ext := strings.ToLower(filepath.Ext(origName))
 		return "", fmt.Errorf(
 			"unsupported file type (%s). Please upload a JPEG, PNG, or GIF image.", ext)
 	}

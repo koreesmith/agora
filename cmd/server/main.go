@@ -36,6 +36,7 @@ import (
 	"github.com/agora-social/agora/internal/moderation"
 	"github.com/agora-social/agora/internal/notifications"
 	"github.com/agora-social/agora/internal/pages"
+	"github.com/agora-social/agora/internal/postimport"
 	"github.com/agora-social/agora/internal/search"
 	"github.com/agora-social/agora/internal/store"
 	"github.com/agora-social/agora/internal/users"
@@ -64,6 +65,7 @@ func main() {
 	authSvc   := auth.NewService(db, cfg, notifSvc)
 	friendSvc := friends.NewService(db, notifSvc)
 	feedSvc   := feed.NewService(db, notifSvc, mediaSvc)
+	postImportSvc := postimport.NewService(db, mediaSvc, feedSvc, "")
 	groupSvc  := groups.NewService(db, notifSvc)
 	albumsSvc := albums.NewService(db, mediaSvc)
 	feedSvc.SetAlbums(albumsSvc)
@@ -184,6 +186,9 @@ func main() {
 				})),
 			).Post("/invites/send", authSvc.SendUserInvite)
 			users.RegisterRoutes(r, userSvc)
+			// AGORA-470: its working files stay out of the uploads folder, which is
+			// served publicly.
+			postimport.RegisterRoutes(r, postImportSvc)
 			friends.RegisterRoutes(r, friendSvc)
 			feed.RegisterRoutes(r, feedSvc)
 			groups.RegisterRoutes(r, groupSvc)
@@ -273,6 +278,7 @@ func main() {
 	// ── Background jobs ───────────────────────────────────────────────────
 	go fedSvc.StartBackgroundSync(context.Background())
 	go userSvc.StartDeletionCleanup(context.Background())
+	go postImportSvc.Resume() // AGORA-470: carry on an import a restart interrupted
 	go feedSvc.StartDraftCleanup(context.Background()) // AGORA-431
 	// AGORA-458: log when the database pool is starved, and (if HEALTH_WATCHDOG
 	// is set to a number of failed checks) exit so Docker restarts a wedged server.

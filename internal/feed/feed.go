@@ -69,6 +69,12 @@ func (s *Service) storeHashtags(postID string, tags []string) {
 	}
 }
 
+// IndexHashtags stores the #tags in content for a post, as creating one does,
+// so a post brought in another way (AGORA-470) is found by tag search too.
+func (s *Service) IndexHashtags(postID, content string) {
+	s.storeHashtags(postID, extractHashtags(content))
+}
+
 // fedSender is the subset of federation.Service used here.
 type fedSender interface {
 	// BroadcastPublicPost/BroadcastDeletePost drive ActivityPub delivery to a

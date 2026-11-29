@@ -68,6 +68,7 @@ export default function AccountMigrationPanel() {
     <div className="space-y-4">
       <MovingHere yourHandle={status?.your_handle} />
       <FollowList />
+      <PostHistory />
       <MovingAway status={status} onMoved={() => qc.invalidateQueries({ queryKey: ['migration-move'] })} />
     </div>
   )
@@ -327,6 +328,151 @@ function ReportList({ title, rows, note, showDetail }: { title: string; rows: Re
         ))}
       </ul>
     </details>
+  )
+}
+
+// ── Post history ─────────────────────────────────────────────────────────────
+
+interface PostImportReport {
+  id: string
+  status: 'extracting' | 'running' | 'done' | 'failed'
+  running: boolean
+  message?: string
+  total: number
+  counts: Record<string, number>
+  left_out: Record<string, number>
+  problems: { source: string; result: string; detail?: string }[]
+  created_at: string
+  finished_at?: string
+}
+
+const LEFT_OUT_LABELS: Record<string, string> = {
+  boost: 'boosts',
+  reply: 'replies',
+  'not public': 'posts that were not public',
+  poll: 'polls',
+  other: 'other items',
+  unreadable: 'items that could not be read',
+}
+
+function PostHistory() {
+  const qc = useQueryClient()
+  const [file, setFile] = useState<File | null>(null)
+  const [progress, setProgress] = useState(0)
+  const [err, setErr] = useState('')
+
+  const { data } = useQuery<{ import: PostImportReport | null }>({
+    queryKey: ['migration-post-import'],
+    queryFn: () => migrationApi.postImportStatus().then(r => r.data),
+    // Unpacking and importing run in the background and can take a while.
+    refetchInterval: query => (query.state.data?.import?.running ? 3000 : false),
+  })
+  const report = data?.import ?? null
+
+  const upload = useMutation({
+    mutationFn: (f: File) => migrationApi.importPosts(f, setProgress),
+    onSuccess: () => {
+      setFile(null)
+      setProgress(0)
+      setErr('')
+      qc.invalidateQueries({ queryKey: ['migration-post-import'] })
+    },
+    onError: e => { setProgress(0); setErr(errorOf(e, 'Upload failed. Try again.')) },
+  })
+
+  const done = report ? report.total - (report.counts.queued ?? 0) : 0
+  const leftOut = report ? Object.entries(report.left_out ?? {}).filter(([, n]) => n > 0) : []
+
+  return (
+    <div className="card p-4 space-y-4">
+      <div>
+        <h3 className="font-semibold">Your old posts</h3>
+        <p className="text-sm text-agora-500">
+          Bring your public posts from Mastodon onto this account, with their original dates.
+        </p>
+      </div>
+
+      <div className="space-y-2">
+        <label className="label">Import a Mastodon archive</label>
+        <p className="text-xs text-agora-500">
+          In Mastodon, request your archive (Preferences, Import and export, Request your archive), then choose the
+          file you download. Only your own public posts that are not replies are brought in, with their pictures.
+          Videos, boosts, polls and replies are left out. They do not reach your followers, Bluesky or anyone&apos;s
+          feed as new, and the old links, replies and likes stay behind.
+        </p>
+        <p className="text-xs text-agora-500">
+          A large archive can be too big to send. You can unpack it and choose just its <span className="font-mono">outbox.json</span>
+          {' '}to bring in the text of your posts without the pictures.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="file"
+            accept=".gz,.tgz,.tar,.json,application/gzip,application/json"
+            onChange={e => { setFile(e.target.files?.[0] ?? null); setErr('') }}
+            className="text-sm"
+            aria-label="Mastodon archive"
+          />
+          <button
+            onClick={() => file && upload.mutate(file)}
+            disabled={!file || upload.isPending || !!report?.running}
+            className="btn-primary flex items-center gap-1.5"
+          >
+            <Upload size={14} /> {upload.isPending ? `Uploading ${Math.round(progress * 100)}%` : 'Import'}
+          </button>
+        </div>
+        {err && <p className="text-sm text-red-600">{err}</p>}
+      </div>
+
+      {report && (
+        <div className="space-y-3 rounded-lg bg-agora-50 dark:bg-agora-900/40 p-3">
+          <div className="flex items-center justify-between text-sm">
+            <p className="font-medium">
+              {report.status === 'extracting' && 'Unpacking the archive...'}
+              {report.status === 'running' && `Importing: ${done} of ${report.total} posts`}
+              {report.status === 'done' && `Last import: ${report.total} ${report.total === 1 ? 'post' : 'posts'} found`}
+              {report.status === 'failed' && 'The last import did not finish'}
+            </p>
+            <p className="text-xs text-agora-400">{formatDate(report.finished_at || report.created_at)}</p>
+          </div>
+          {report.status === 'failed' && report.message && <p className="text-sm text-red-600">{report.message}</p>}
+          {report.status === 'running' && (
+            <div className="h-1.5 rounded-full bg-agora-200 dark:bg-agora-700 overflow-hidden" role="progressbar"
+              aria-valuemin={0} aria-valuemax={report.total} aria-valuenow={done}>
+              <div className="h-full bg-agora-600" style={{ width: `${report.total ? (done / report.total) * 100 : 0}%` }} />
+            </div>
+          )}
+          {report.total > 0 && (
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+              {([['imported', 'Imported'], ['already', 'Already here'], ['skipped', 'Skipped'], ['failed', 'Could not import'], ['queued', 'Still to do']] as [string, string][])
+                .filter(([k]) => (report.counts[k] ?? 0) > 0).map(([k, label]) => (
+                  <div key={k} className="flex justify-between">
+                    <dt className="text-agora-500">{label}</dt>
+                    <dd className="font-medium">{report.counts[k]}</dd>
+                  </div>
+                ))}
+            </dl>
+          )}
+          {leftOut.length > 0 && (
+            <p className="text-xs text-agora-500">
+              Left out: {leftOut.map(([k, n]) => `${n} ${LEFT_OUT_LABELS[k] ?? k}`).join(', ')}.
+            </p>
+          )}
+          {report.problems.length > 0 && (
+            <details className="text-sm">
+              <summary className="cursor-pointer font-medium">Needs a look ({report.problems.length})</summary>
+              <ul className="mt-1 space-y-0.5 max-h-48 overflow-y-auto">
+                {report.problems.map((p, i) => (
+                  <li key={`${p.source}-${i}`} className="break-all">
+                    <span className="font-mono text-xs">{p.source}</span>
+                    {p.detail && <span className="text-agora-500">: {p.detail}</span>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 

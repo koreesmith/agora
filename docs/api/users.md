@@ -90,6 +90,27 @@ The other accounts the caller says are also theirs, published as `alsoKnownAs` o
 ## `DELETE /api/users/me/aliases?actor_url=...`
 Removes an alias. **Response 200:** the remaining list. **Response 404** if it is not an alias of the caller.
 
+## `POST /api/users/me/post-import`
+Brings the caller's old posts in from a Mastodon archive (AGORA-470). **Multipart field `file`:** the `.tar.gz` Mastodon gives you, or its `outbox.json` alone (which brings in the text without the pictures). Stored and unpacked in the background. Up to 2 GB, one import at a time per member (**409** while one runs), three uploads a hour (**429**). **Response 202:** `{ "id": "uuid" }`. **Response 413** if the archive is too large.
+
+Only the member's own public posts that are not replies are imported, as ordinary public posts with their original dates and pictures. Videos, boosts, polls and non-public posts are left out. Imported posts are never delivered to followers or Bluesky, never notify anyone, and cannot be created twice from the same archive.
+
+## `GET /api/users/me/post-import`
+The report of the caller's latest post import. **Response 200:** `{ "import": null }` or
+
+```json
+{
+  "import": {
+    "id": "uuid", "status": "done", "running": false, "message": "why it failed, when it did",
+    "created_at": "timestamp", "finished_at": "timestamp", "total": 120,
+    "counts": { "imported": 110, "already": 0, "skipped": 4, "failed": 1 },
+    "left_out": { "boost": 300, "reply": 80, "not public": 12, "poll": 2 },
+    "problems": [{ "source": "https://old.example/statuses/1", "result": "skipped", "detail": "Nothing to import. 1 video or audio file not imported" }]
+  }
+}
+```
+`status` is `extracting`, `running`, `done` or `failed`. `counts` are the posts that were queued; `left_out` counts what was set aside on purpose without a row each. `problems` carries up to 500 rows.
+
 ## `GET /api/users/me/move`
 Where the caller stands on moving their account (AGORA-468).
 

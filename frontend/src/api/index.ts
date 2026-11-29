@@ -359,6 +359,17 @@ export const migrationApi = {
     return api.post('/federation/following/import', form, { headers: { 'Content-Type': 'multipart/form-data' } })
   },
   importStatus: ()                    => api.get('/federation/following/import'),
+  // AGORA-470: bring old posts in from a Mastodon archive (.tar.gz, or its
+  // outbox.json). It is large, so no timeout: the upload takes as long as it takes.
+  importPosts:  (file: File, onProgress?: (ratio: number) => void) => {
+    const form = new FormData(); form.append('file', file)
+    return api.post('/users/me/post-import', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 0,
+      onUploadProgress: e => { if (onProgress && e.total) onProgress(e.loaded / e.total) },
+    })
+  },
+  postImportStatus: ()                => api.get('/users/me/post-import'),
 }
 
 // ── AT Proto / Bluesky ───────────────────────────────────────────────────────

@@ -37,6 +37,13 @@ const FEATURES = [
     linkText: 'Import a list →',
   },
   {
+    emoji: '🗂️',
+    title: 'Bring your old posts',
+    desc: 'Import your public posts from a Mastodon archive, with their pictures and original dates. They do not reach your followers or anyone\'s feed as new.',
+    link: '/settings?tab=migration',
+    linkText: 'Import your posts →',
+  },
+  {
     emoji: '➡️',
     title: 'When someone you follow moves',
     desc: 'You follow their new account automatically and get a notification saying where they went. Friendships do not move, so if a friend moves to a new Agora account, send the new one a friend request.',

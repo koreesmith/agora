@@ -12,7 +12,7 @@ You will find everything under **Settings → Migration** on the web, and **Sett
 |---|---|
 | **Your followers** | Yes, if their server supports moving accounts. Followers on servers that do not stay on your old account. |
 | **The accounts you follow** | Not on their own. Export the list from your old account and import it on the new one. |
-| **Your posts** | No. They stay on the old account. |
+| **Your posts** | Not on their own. You can import your public posts from a Mastodon archive (see below). The old ones stay on the old account either way. |
 | **Friends, groups, albums, custom feeds** | No. These are Agora's own, and stay on the Agora account. |
 | **Likes, replies and boosts** | No. |
 
@@ -22,6 +22,7 @@ You will find everything under **Settings → Migration** on the web, and **Sett
 2. On your old account, start the move. In Mastodon this is **Preferences → Account → Move to a different account**. Enter your Agora handle, which the Migration page shows (for example `you@your-agora.example`).
 3. Your followers' servers move them over to your Agora account. This can take a little while.
 4. Import the accounts you follow (see below).
+5. If you want your old posts here too, import your Mastodon archive (see below).
 
 If your Agora profile is private, followers do not come across. A private profile does not take Fediverse followers.
 
@@ -56,6 +57,22 @@ You can also export your Agora follows as the same kind of file, to take to anot
 
 Limits: one import at a time, up to 20,000 accounts a file.
 
+## Bringing your old posts
+
+You can bring your public posts from Mastodon onto your Agora account, with their original dates.
+
+1. In Mastodon, request your archive (**Preferences → Import and export → Request your archive**). When it is ready, download it.
+2. In **Settings → Migration → Your old posts**, choose the archive file and import it. This is on the web only.
+3. Agora unpacks it and works through your posts in the background. You can leave the page and come back to see how it is going.
+
+What comes in: your own public posts that are not replies, with their pictures, descriptions and content warnings, dated as they were first written.
+
+What does not: boosts, replies, polls, posts that were not public, and videos. A post that is only a video is skipped, and a post with text and a video comes in without the video. The links, replies and likes from the old server stay behind.
+
+Imported posts are **quiet**. They are not sent to your followers or to Bluesky, they do not notify anyone, and with an old date they do not appear in anyone's feed as new. They are on your profile, in date order. Importing the same archive again does not make copies.
+
+If the archive is too large to send, unpack it and choose just the `outbox.json` file inside. That brings in the text of your posts, without the pictures.
+
 ## When someone you follow moves
 
 If someone you follow moves to a new account, you follow the new account automatically, with the same notification settings. You get a notification saying where they went. If the new account approves its followers, you keep following the old one until it accepts you.
@@ -65,6 +82,8 @@ If someone you follow moves to a new account, you follow the new account automat
 Friendships do not move. If a friend moves to a new Agora account, you are told, and you send the new account a friend request, which they accept like any other. Friends-only posts stay on the old account.
 
 ## Questions
+
+**Can I undo an import of my old posts?** Delete the posts you do not want, as you would any post. There is no single undo.
 
 **Can I undo a move?** Not directly. Your old account keeps pointing to the new one. After 30 days you can move again, to a different account.
 

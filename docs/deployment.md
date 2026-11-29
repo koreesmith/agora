@@ -164,6 +164,19 @@ The queue is kept in the database, so a restart carries an import on where it
 stopped. Imports are limited to 20,000 accounts and 5 MB a file, one at a time per
 member.
 
+### Importing old posts from a Mastodon archive
+
+Members can bring their public Mastodon posts in from an archive (Settings, Migration). The archive is a single large upload, so the import endpoint
+(`/api/users/me/post-import`) has the same carve-out in nginx as video upload:
+a 2 GB body limit, long timeouts and no request buffering. That is in
+`nginx/nginx.http.template`, `nginx/nginx.ssl.template` and `frontend/nginx.conf`,
+so **rebuild** (`docker compose up -d --build`) rather than only restarting, or
+uploads over 55 MB are refused.
+
+- **Cloudflare.** If the instance is behind Cloudflare's proxy, it limits a request body to 100 MB on the Free and Pro plans (200 MB on Business, 500 MB on Enterprise), whatever nginx allows. A larger archive cannot be uploaded that way. A member can unpack the archive and upload just `outbox.json`, which brings in the text of their posts without the pictures.
+- **Working files.** The upload and what is unpacked from it are kept in the backend container's temporary directory (`/tmp/agora-post-imports`), not in `./data/uploads`, which is served publicly. They are deleted when an import finishes. A rebuild during an import loses them, and that import is marked failed so the member can upload again. Allow room in the container for an archive and its contents.
+- Only one import is worked on at a time across the instance. Videos are not imported.
+
 ### A moved account is a redirect
 
 When a member moves away, their Agora account stays as a redirect to the new one.

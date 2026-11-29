@@ -246,6 +246,12 @@ This needs an Agora instance running this version and a Mastodon instance (the p
 1. Move an account on one instance to an account on the other. Followers follow the new account. A friend of the old account is notified and can send a friend request to the new one.
 2. A friends-only post from the new account does not reach the old account's followers.
 
+**I. Post history import** (see [Post History Import](postimport.md))
+1. Request a Mastodon archive, import it into an Agora account that has followers, and check the public posts appear on the profile with their original dates and pictures, and that boosts, replies and videos are left out.
+2. Check nothing reached followers: a Mastodon follower of the Agora account sees no flood of old posts, and no notifications were made.
+3. Import the same archive again. Nothing is created twice.
+4. Through the instance's real proxy (Cloudflare, if used), try an archive over 100 MB and note what happens, then try only the `outbox.json`.
+
 **G. Notifications and banners.** The web and the app show `account_moved`, and tapping it opens the old profile, whose banner links to the new account.
 
 **H. Servers that ignore `Move`.** Try Pleroma, Akkoma, GoToSocial and Misskey if you have access, and record which follow the new account.
@@ -269,6 +275,10 @@ This needs an Agora instance running this version and a Mastodon instance (the p
 | F1 | | |
 | F2 | | |
 | G | | |
+| I1 | | |
+| I2 | | |
+| I3 | | |
+| I4 | | |
 | H | | |
 
 ## Fediverse relays

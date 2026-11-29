@@ -207,6 +207,11 @@ func (s *Service) GetProfile(w http.ResponseWriter, r *http.Request) {
 		// has to re-derive "is this actually in effect" from two status
 		// fields; a claim that lapses simply stops appearing.
 		CustomDomain string `json:"custom_domain,omitempty"`
+		// AGORA-466: a cached remote account that has verifiably moved, and the
+		// username of the account it moved to when that one is cached here
+		// too, which is what a link to it is built from. Omitted otherwise.
+		MovedToActorURL string `json:"moved_to_actor_url,omitempty"`
+		MovedToUsername string `json:"moved_to_username,omitempty"`
 	}
 	var emojisRaw string
 
@@ -214,7 +219,8 @@ func (s *Service) GetProfile(w http.ResponseWriter, r *http.Request) {
 		SELECT u.id, u.username, u.display_name, u.pronouns, u.bio, u.avatar_url, u.cover_url, u.cover_position,
 		       u.location, u.website, u.profile_private, u.hide_timeline, u.is_remote, u.remote_instance, u.ap_actor_url,
 		       u.atproto_remote_did, u.created_at, COALESCE(u.emojis::text,'{}'),
-		       COALESCE(cd.domain, ''), u.manually_approves_followers
+		       COALESCE(cd.domain, ''), u.manually_approves_followers, u.moved_to_actor_url,
+		       COALESCE((SELECT m.username FROM users m WHERE u.moved_to_actor_url <> '' AND m.ap_actor_url = u.moved_to_actor_url LIMIT 1), '')
 		FROM users u
 		LEFT JOIN custom_domains cd ON cd.user_id = u.id AND cd.protocol = 'atproto'
 		     AND cd.verification_status = 'verified' AND cd.approval_status = 'approved'
@@ -223,6 +229,7 @@ func (s *Service) GetProfile(w http.ResponseWriter, r *http.Request) {
 		&u.ID, &u.Username, &u.DisplayName, &u.Pronouns, &u.Bio, &u.AvatarURL, &u.CoverURL, &u.CoverPosition,
 		&u.Location, &u.Website, &u.ProfilePrivate, &u.HideTimeline, &u.IsRemote, &u.RemoteInstance, &u.APActorURL,
 		&u.AtprotoRemoteDID, &u.CreatedAt, &emojisRaw, &u.CustomDomain, &u.ManuallyApprovesFollowers,
+		&u.MovedToActorURL, &u.MovedToUsername,
 	)
 	if err != nil {
 		writeError(w, 404, "user not found")

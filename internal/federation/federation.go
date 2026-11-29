@@ -92,6 +92,10 @@ func RegisterAuthedRoutes(r chi.Router, s *Service) {
 	r.Post("/federation/follow",        s.FollowFediverseAccount)
 	r.Delete("/federation/follow/{id}", s.UnfollowFediverseAccount)
 	r.Get("/federation/following",      s.ListFollowing)
+	// AGORA-467: bring a follow list in or out as a Mastodon-format CSV.
+	r.Get("/federation/following/export", s.ExportFollowing)
+	r.With(limitFollowImports()).Post("/federation/following/import", s.ImportFollowing)
+	r.Get("/federation/following/import", s.ImportFollowingStatus)
 	// AGORA-348: self-scoped only, distinct from the public
 	// /federation/users/{handle}/followers collection (totalItems only).
 	r.Get("/federation/followers",      s.ListFollowers)
@@ -807,6 +811,7 @@ func (s *Service) StartBackgroundSync(ctx context.Context) {
 		go s.drainAPQueue()
 		go s.drainPageAPQueue()
 		go s.drainInstanceAPQueue() // AGORA-220
+		go s.resumeFollowImports()  // AGORA-467: pick up an import a restart interrupted
 	}
 
 	for {

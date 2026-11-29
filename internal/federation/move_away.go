@@ -143,6 +143,9 @@ func (s *Service) StartMove(userID, typed string) (targetURL, handle string, err
 	}
 
 	s.sendMove(userID, own, actorURL)
+	// Friendships do not move, so the local friends of this account are told
+	// where it went and can ask the new account to be friends again.
+	s.notifyMoved(userID, s.localFriendsOf(userID), handle)
 	// The actor changed, so tell the servers that cache it, then get the
 	// queue moving rather than waiting for its next tick.
 	go func() {

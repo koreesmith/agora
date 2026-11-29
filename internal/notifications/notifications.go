@@ -471,6 +471,10 @@ func pushNotifContent(t, actorName, data string) (title, body string) {
 		return "New follower", actorName + " followed you from the Fediverse"
 	case "atproto_follow":
 		return "New follower", actorName + " followed you on Bluesky"
+	// AGORA-469: no email for this one either; it is worth a push, and the
+	// notification itself says where the account went (data is its handle).
+	case "account_moved":
+		return "Account moved", actorName + " moved to " + data
 	case "group_join_request":
 		return "Join request", actorName + " wants to join your group"
 	case "group_join_approved":

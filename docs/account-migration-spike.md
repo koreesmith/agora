@@ -92,6 +92,17 @@ The first draft of these findings did not match what the server shows, so they w
 - This is what Mastodon moving a follower into a locked account without approval looks like. It cannot show who accepted it: if the account owner approved the request by hand, the result is the same.
 - To make it conclusive, repeat once with a fresh trio and do not touch the locked account's follow requests at any point.
 
+### Mastodon's follow-list CSV (read from Mastodon's source, 2026-11-28)
+
+Taken from `app/models/export.rb` and `app/models/form/import.rb` in the Mastodon repository, not from a sample file.
+
+- Export header: `Account address,Show boosts,Notify on new posts,Languages`. One row per followed account: `user@domain,true,false,` with languages joined by commas.
+- Import accepts that header, or no header at all (older exports are one address per line). A first cell that is an address means no header.
+- Addresses are trimmed and a leading `@` is removed. The two boolean columns are read as true or false. A file whose first header is `List name`, `#domain` or `#uri` is a different kind of export.
+- Limits on import: 20,000 rows, 20 MB.
+- The blocks export has no header and one column. The mutes export is `Account address,Hide notifications`.
+- Built as AGORA-467.
+
 ### Not yet tested
 
 - S3 rate limit, S4 move without the alias set, S5 old server unreachable, S6 a server that ignores Move.

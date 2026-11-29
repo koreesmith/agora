@@ -4145,53 +4145,11 @@ func (s *Service) FollowFediverseAccount(w http.ResponseWriter, r *http.Request)
 		writeError(w, 400, "actor_url required")
 		return
 	}
-	if !strings.HasPrefix(req.ActorURL, "https://") {
-		writeError(w, 400, "actor_url must be https")
+	accepted, ferr := s.followActor(userID, req.ActorURL, false)
+	if ferr != nil {
+		writeError(w, ferr.status, ferr.msg)
 		return
 	}
-
-	domain := domainFromURL(req.ActorURL)
-	if s.isInstanceBlocked(domain) {
-		writeError(w, 403, "instance is blocked")
-		return
-	}
-
-	profile, err := s.fetchActorProfileSigned(userID, req.ActorURL)
-	if err != nil || profile.Inbox == "" {
-		log.Printf("federation: actor fetch for %s failed: %v", req.ActorURL, err)
-		writeError(w, 404, "could not resolve actor")
-		return
-	}
-
-	var username string
-	s.db.QueryRow(`SELECT username FROM users WHERE id = $1`, userID).Scan(&username)
-	if username == "" {
-		writeError(w, 404, "user not found")
-		return
-	}
-
-	accepted, err := s.recordOutboundFollow(userID, req.ActorURL, profile.Inbox, profile.ManuallyApprovesFollowers)
-	if err != nil {
-		writeError(w, 500, "could not follow")
-		return
-	}
-
-	// Eagerly create the local stub for this remote actor now, using the
-	// profile we already fetched above — otherwise it wouldn't exist until
-	// their first post arrives, leaving the fediverse_account custom-feed
-	// filter picker with nothing to offer for an account that's followed
-	// but hasn't posted anything new since.
-	s.upsertRemoteAPUser(req.ActorURL, profile)
-
-	actor := s.actorURL(username)
-	follow := map[string]any{
-		"@context": "https://www.w3.org/ns/activitystreams",
-		"id":       actor + fmt.Sprintf("/follows/%d", time.Now().UnixNano()),
-		"type":     "Follow",
-		"actor":    actor,
-		"object":   req.ActorURL,
-	}
-	s.enqueueAPDelivery(userID, profile.Inbox, follow)
 	// AGORA-307: don't make the requester wait out the queue ticker (up to
 	// 20s) before the Follow even leaves this instance.
 	go s.drainAPQueue()
@@ -4201,6 +4159,71 @@ func (s *Service) FollowFediverseAccount(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, 201, map[string]any{"message": "follow requested", "accepted": false})
+}
+
+// followError is why followActor could not follow, with the status the HTTP
+// handler answers with.
+type followError struct {
+	status int
+	msg    string
+}
+
+// followActor follows a remote account for a local member: it checks the
+// account is reachable and allowed, records the follow, caches the account and
+// queues the Follow for delivery. It reports whether the follow already stands
+// (an account that does not gate follows behind approval), as opposed to
+// waiting on the account's Accept. notify turns on the member's per-account
+// notifications for it. The caller decides when to drain the delivery queue,
+// since an import follows hundreds of accounts and should not do it for each.
+//
+// Shared by following one account from the app and by a follow-list import
+// (AGORA-467), so the two cannot drift apart.
+func (s *Service) followActor(userID, actorURL string, notify bool) (accepted bool, ferr *followError) {
+	if !strings.HasPrefix(actorURL, "https://") {
+		return false, &followError{400, "actor_url must be https"}
+	}
+
+	domain := domainFromURL(actorURL)
+	if s.isInstanceBlocked(domain) {
+		return false, &followError{403, "instance is blocked"}
+	}
+
+	profile, err := s.fetchActorProfileSigned(userID, actorURL)
+	if err != nil || profile.Inbox == "" {
+		log.Printf("federation: actor fetch for %s failed: %v", actorURL, err)
+		return false, &followError{404, "could not resolve actor"}
+	}
+
+	var username string
+	s.db.QueryRow(`SELECT username FROM users WHERE id = $1`, userID).Scan(&username)
+	if username == "" {
+		return false, &followError{404, "user not found"}
+	}
+
+	accepted, err = s.recordOutboundFollow(userID, actorURL, profile.Inbox, profile.ManuallyApprovesFollowers)
+	if err != nil {
+		return false, &followError{500, "could not follow"}
+	}
+	if notify {
+		s.db.Exec(`UPDATE ap_following SET notify = true WHERE follower_user_id = $1 AND followed_actor_url = $2`, userID, actorURL)
+	}
+
+	// Eagerly create the local stub for this remote actor now, using the
+	// profile we already fetched above — otherwise it wouldn't exist until
+	// their first post arrives, leaving the fediverse_account custom-feed
+	// filter picker with nothing to offer for an account that's followed
+	// but hasn't posted anything new since.
+	s.upsertRemoteAPUser(actorURL, profile)
+
+	actor := s.actorURL(username)
+	s.enqueueAPDelivery(userID, profile.Inbox, map[string]any{
+		"@context": "https://www.w3.org/ns/activitystreams",
+		"id":       actor + fmt.Sprintf("/follows/%d", time.Now().UnixNano()),
+		"type":     "Follow",
+		"actor":    actor,
+		"object":   actorURL,
+	})
+	return accepted, nil
 }
 
 // recordOutboundFollow writes the ap_following row for a Follow we're about to

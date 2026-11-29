@@ -2013,4 +2013,28 @@ var schema = []string{
 	`ALTER TABLE ap_following ADD COLUMN IF NOT EXISTS moved_from_actor_url TEXT NOT NULL DEFAULT ''`,
 	// AGORA-466: a cached remote account that has verifiably moved, and where.
 	`ALTER TABLE users ADD COLUMN IF NOT EXISTS moved_to_actor_url TEXT NOT NULL DEFAULT ''`,
+
+	// AGORA-467: a follow list a member uploaded (a Mastodon export, say) and
+	// how each line of it went. The rows are the work queue as well as the
+	// report: a long import is worked through slowly in the background and
+	// picks up where it left off after a restart, and the member can come back
+	// to see which accounts were followed, which are waiting for approval and
+	// which could not be found.
+	`CREATE TABLE IF NOT EXISTS follow_imports (
+		id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+		user_id     UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		finished_at TIMESTAMPTZ
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_follow_imports_user ON follow_imports(user_id, created_at DESC)`,
+	`CREATE TABLE IF NOT EXISTS follow_import_rows (
+		import_id UUID    NOT NULL REFERENCES follow_imports(id) ON DELETE CASCADE,
+		position  INT     NOT NULL,
+		acct      TEXT    NOT NULL,
+		notify    BOOLEAN NOT NULL DEFAULT false,
+		result    TEXT    NOT NULL DEFAULT 'queued',
+		detail    TEXT    NOT NULL DEFAULT '',
+		PRIMARY KEY (import_id, position)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_follow_import_rows_queued ON follow_import_rows(import_id, position) WHERE result = 'queued'`,
 }

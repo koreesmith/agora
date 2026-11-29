@@ -392,6 +392,19 @@ func TestMoveStatusWarningsAndDates(t *testing.T) {
 	if !strings.Contains(ids(st), "bluesky") {
 		t.Errorf("warnings = %s, want the Bluesky one for an account with Bluesky on", ids(st))
 	}
+	// AGORA-474: the account is not deleted, so the warning must not say it ends.
+	for _, w := range st.Warnings {
+		if w.ID != "bluesky" {
+			continue
+		}
+		low := strings.ToLower(w.Text)
+		if strings.Contains(low, "ends") || strings.Contains(low, "delet") {
+			t.Errorf("the Bluesky warning says the account ends: %q", w.Text)
+		}
+		if !strings.Contains(low, "quiet") {
+			t.Errorf("the Bluesky warning does not say the account goes quiet: %q", w.Text)
+		}
+	}
 	for _, want := range []string{"people", "follows", "posts", "friends", "keep", "limit"} {
 		if !strings.Contains(ids(st), want) {
 			t.Errorf("warnings = %s, missing %s", ids(st), want)

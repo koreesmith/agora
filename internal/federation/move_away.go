@@ -233,7 +233,7 @@ func (s *Service) MoveStatus(userID string) (*MoveStatus, error) {
 	}
 	if instanceBluesky == "true" && userBluesky {
 		st.Warnings = append(st.Warnings, MoveWarning{"bluesky",
-			"Your Bluesky account ends. It stops getting your posts from Agora, and its Bluesky followers do not move."})
+			"Your Bluesky account stops receiving your posts from Agora. It stays online but goes quiet, and its Bluesky followers do not move."})
 	}
 	st.Warnings = append(st.Warnings,
 		MoveWarning{"keep", "Do not delete this account afterwards. It is how other servers find out where you went."},

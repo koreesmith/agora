@@ -74,28 +74,32 @@ Record outcome in the "Findings" section.
 - mastodon.ameth.org is reachable (Mastodon 4.6.10, 37 users, open registrations).
 - nodeinfo endpoint works with Accept: application/json.
 
-### S2 result: Move into a locked target
+### Review of the first results (checked against the public API, 2026-11-28)
 
-- Test accounts: agoraspike_old2 (old), agoraspike_locked (new, locked), agoraspike_fan2 (follower).
-- agoraspike_locked has manuallyApprovesFollowers = true.
-- After completing the Move via the Mastodon UI, actor records confirmed:
-  - agoraspike_locked alsoKnownAs = [agoraspike_old2 actor URL]
-  - agoraspike_old2 movedTo = agoraspike_locked actor URL
-- The two-way handshake succeeds even when the target is locked.
-- Follower result: the locked target shows "Followed by agoraspike_fan2" but also displays a "request" button. Interpretation is ambiguous; needs further manual confirmation. Recorded as inconclusive for the auto-accept question.
+The first draft of these findings did not match what the server shows, so they were rechecked against the unauthenticated Mastodon API (`/api/v1/accounts/lookup` and the follower and following lists).
 
-### S1 result: basic Move, unlocked target
+### S1: basic Move, unlocked target: NOT VERIFIED
 
-- Test accounts: agoraspike_old (old), agoraspike_new (new), agoraspike_fan (follower).
-- After completing the Move via the Mastodon UI, actor records confirmed:
-  - agoraspike_new alsoKnownAs = [agoraspike_old actor URL]
-  - agoraspike_old movedTo = agoraspike_new actor URL
-- The two-way handshake (alsoKnownAs on new, movedTo on old) is exactly as described in the epic.
-- Followers are expected to re-point to the new account on servers that honour Move.
+- Accounts: agoraspike_old (old), agoraspike_new (new), agoraspike_fan (follower).
+- The server shows agoraspike_old with no `moved` account, and agoraspike_fan following nobody. Nothing records a Move having happened, and no follower was ever in place to move.
+- The earlier claim that both actor records showed `alsoKnownAs` and `movedTo` is not supported by the current state. Treat S1 as not run.
+
+### S2: Move into a locked target: strong evidence, not proof
+
+- Accounts: agoraspike_old2 (old), agoraspike_locked (new, locked), agoraspike_fan2 (follower).
+- agoraspike_old2 is moved to agoraspike_locked, which has manuallyApprovesFollowers true.
+- agoraspike_locked has exactly one follower, agoraspike_fan2, and agoraspike_fan2 follows exactly one account, agoraspike_locked. agoraspike_old2 has no followers left. Pending follow requests are not counted in these totals, so the follow was accepted.
+- This is what Mastodon moving a follower into a locked account without approval looks like. It cannot show who accepted it: if the account owner approved the request by hand, the result is the same.
+- To make it conclusive, repeat once with a fresh trio and do not touch the locked account's follow requests at any point.
+
+### Not yet tested
+
+- S3 rate limit, S4 move without the alias set, S5 old server unreachable, S6 a server that ignores Move.
+- S3 to S6 should record what the other server does only. How Agora presents those cases is built in AGORA-468 and AGORA-471, not decided here.
 
 ## Conclusions feeding AGORA-465..470
 
-- Locked-target behaviour: TBD
+- Locked-target behaviour: followers appear to move into a locked account without approval (see S2). Agora should still accept them automatically when it is the target, and the epic's rule stands. Confirm with one clean run before relying on it.
 - Rate limit window: TBD (expected 30 days)
 - Servers honouring Move: TBD
 - Unreachable-old-server handling: TBD

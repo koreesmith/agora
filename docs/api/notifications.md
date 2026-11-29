@@ -26,6 +26,8 @@ All endpoints require `Authorization: Bearer <token>` unless noted.
 
 **`comment_id` (AGORA-460).** Present on `comment_like`, `comment_reaction`, `comment_reply` and `post_comment` notifications: the comment the notification is about, so a client can open `post_id` at it (web: `/post/<post_id>?comment=<comment_id>`, app: `/post/<post_id>?commentId=<comment_id>`). `post_id` is always the post the comment is on, never the comment. It is absent when no comment was recorded: reaction, reply and comment notifications made before this existed, and a comment that has since been deleted. A like on a comment always has one (older ones too, since a like was stored against the comment). Likes and reactions on different comments of the same post are separate notifications; replies and comments on a post still merge into one, whose `comment_id` is the newest. The push notification's data carries the same `comment_id` (empty string if none).
 
+**`account_moved` (AGORA-469).** Someone the caller follows or is friends with moved to a new account. `actor` is the account that moved, and `data` is the handle it moved to (`name@server`). `post_id` is empty. A client opens the actor's profile, which says where the account went. It is pushed but not emailed. A person who is both a follower and a friend gets one, and a repeated `Move` does not make another.
+
 ## `GET /api/notifications/unread-count`
 **Response 200:** `{"count": 5}`
 

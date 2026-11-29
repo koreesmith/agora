@@ -69,7 +69,8 @@ Every outbound POST (activity delivery) and every outbound GET that needs to sur
 | `Undo(Like)` | `handleInboundUndoLike` | Removes the reaction. |
 | `Announce` | `handleInboundAnnounce` | A remote repost of a local post — creates a local repost row. |
 | `Undo(Announce)` | `handleInboundUndoAnnounce` | Removes it. |
-| `Accept`/`Reject` (of a `Follow`) | `handleInboundAcceptFollow`/`handleInboundRejectFollow` | Confirms or clears a pending outbound follow in `ap_following`. |
+| `Accept`/`Reject` (of a `Follow`) | `handleInboundAcceptFollow`/`handleInboundRejectFollow` | Confirms or clears a pending outbound follow in `ap_following`. An `Accept` also finishes a moved follow (see [Account migration](#account-migration-agora-463)). |
+| `Move` | `handleInboundMove` | An account a member follows says it moved. Believed only if the old account sent it and both accounts agree. Re-points the members' follows and tells them. |
 
 **Instance blocking (unified in AGORA-177).** Two independent tables both express an instance-level block: `federated_instances.status = 'blocked'` (managed from Admin → Federation) and `instance_bans` (managed from Admin → Fediverse → Instance Bans). Before AGORA-177 these were checked inconsistently, and `instance_bans` in particular was **never actually enforced anywhere**. `isInstanceBlocked(domain)` (`federation.go`) now checks both tables with one call, and is consulted at every relevant point: inbound `Follow`, inbound replies, inbound `Like`/`Announce` target resolution, mention resolution, actor lookup, and outbound follow. Neither table needs a row in the other to take effect. `BanInstance` normalizes its input (strips scheme/trailing slash, lowercases) so a pasted URL and a bare domain hit the same row. The AT Proto side reuses `instance_bans` as its own PDS-host block scope; see [AT Protocol Service → Blocking](atproto.md#blocking).
 
@@ -154,6 +155,121 @@ development machine.
    attachments, and what fields they carry.
 4. Like, reply to and boost the video each way, and check they round trip.
 5. Try a reel longer than Loops' own limit.
+
+## Account migration (AGORA-463)
+
+Moving an account to or from Agora, using the standard ActivityPub `Move`. A move has two halves that must agree: the **new** account lists the old one in `alsoKnownAs`, and the **old** account sets `movedTo` and sends a `Move` to its followers, whose servers follow the new account in its place. Agora never trusts a `Move` it cannot confirm by fetching both accounts.
+
+### Aliases (AGORA-465)
+
+`user_aliases` holds the other accounts a member says are theirs. They are published as `alsoKnownAs` on the actor, on the full document, on the identity-only one a private profile gets, and on the `Update(Person)` sent to followers. `LookupAliasTarget` resolves a typed `name@server` with WebFinger, fetches the actor signed as the member (with the ActivityPub `Accept` header, which Mastodon needs before it serves JSON), and requires a Person. It uses the SSRF-safe `fedHTTPClient`. The cap of four, and the duplicate check, are enforced under a lock on the member's own row, so simultaneous adds cannot exceed it. The aliases are read with their own query, not added to the actor lookups every remote server hits.
+
+### Inbound `Move` (AGORA-466, 469)
+
+`handleInboundMove` acts only if all of these hold:
+
+- the account named in `object` signed the request (the `Move` of somebody else's account is dropped);
+- the old account's `movedTo` names the target;
+- the target lists the old account in `alsoKnownAs`. For a target on this instance, its own `user_aliases` are checked instead of fetching it.
+
+Both accounts are fetched fresh, never read from a cache. A `Move` for an account nobody here follows and no profile of which is cached does nothing and fetches nothing. When it holds:
+
+- the cached profile of the old account gets `users.moved_to_actor_url`, which the profile endpoint returns;
+- each member who follows the old account gets a Follow sent to the new one, keeping their `notify` and `show_in_feed`. The new `ap_following` row remembers the follow it replaces in `moved_from_actor_url`. If the new account takes follows without approval the old follow is dropped at once (with an `Undo(Follow)` to it); a locked account answers later, and until its `Accept` arrives the member keeps the old follow. `handleInboundAcceptFollow` calls `finishMovedFollow` to drop it. An account the member blocked is not followed;
+- a Move to an account on this instance marks the old account as moved but creates no follow: following a local account is a friendship here, which a `Move` cannot create on anyone's behalf;
+- everyone who follows the old account, or is its friend, gets an `account_moved` notification (see below).
+
+The same `Move` arriving again does nothing more.
+
+A `Move` is **not** what moves followers into an Agora account: their servers send ordinary `Follow`s from their own accounts. A public Agora account already accepts every `Follow`. A private profile deliberately ignores plain Follows, so migrating followers are not an exception.
+
+### Moving away (AGORA-468)
+
+`StartMove` (`move_away.go`) moves a local account. It needs the new account to list this one in `alsoKnownAs`, else it says which handle to add. One move in 30 days is decided by a single `UPDATE` with the window in its `WHERE`, so two requests at once cannot both go through. The move is recorded (`moved_to_actor_url`, `moved_to_handle`, `moved_at`) before anything is sent, because servers fetch the actor to check `movedTo` when the `Move` arrives. A `Move` is then queued to every distinct follower inbox in `ap_followers`, and an `Update(Person)` carrying `movedTo` goes out.
+
+If the process stops between recording the move and queueing the `Move`s, followers are not told, and there is no retry.
+
+**A moved account is a redirect.** `enqueueAPDeliveryRaw` is the one place every outbound activity is queued, and it drops everything from a moved account except `Move`, `Update`, `Delete`, `Undo` and `Reject`. A `Follow` of it is answered with a `Reject`. The actor keeps answering with `movedTo`.
+
+**Bluesky.** A moved account stops writing to its repository: `commitAndPersist` refuses a commit that creates or updates records, and lets a commit of deletes through. Its `did:web` identity keeps resolving, because `atproto_enabled` is left alone. Nothing is torn down.
+
+### Follow list (AGORA-467)
+
+Export and import use Mastodon's CSV (`Account address,Show boosts,Notify on new posts,Languages`). An import is stored as `follow_imports` and `follow_import_rows`; the rows are both the work queue and the report. `runFollowImport` works through them one account at a time with a 300 ms pause, so a restart carries on where it left off (`resumeFollowImports` runs at startup). A row ends as `followed`, `requested` (a locked account), `already`, `skipped` (blocked, this instance, the member's own account), `not_found`, `failed` or `invalid`. Following one account, from the app or from an import, is the same function, `followActor`.
+
+### Friends and notifications (AGORA-469)
+
+A friendship does not move with an account. It is mutual and private to the two instances holding it, so the new account's instance cannot tell a real continuation from someone asking to be added, and accepting it on trust would hand out friends-only posts. Friends are told instead (`account_moved`), and ask the new account to be friends again. `notifyMoved` skips anyone already told about the same move.
+
+### Operating it
+
+```sql
+-- accounts that have moved
+select username, moved_to_handle, moved_at from users where moved_at is not null;
+-- Moves still waiting to be delivered
+select count(*) from ap_delivery_queue where activity->>'type' = 'Move';
+-- recent follow-list imports and whether they finished
+select user_id, created_at, finished_at from follow_imports order by created_at desc limit 10;
+```
+
+A member who moved by mistake cannot undo it from the app. Support can clear `moved_at`, `moved_to_actor_url` and `moved_to_handle` on their `users` row, but servers that already moved their followers will not move them back.
+
+### Live test plan
+
+This needs an Agora instance running this version and a Mastodon instance (the project's is `mastodon.ameth.org`), both reachable over HTTPS. A second Agora instance is needed for scenario F. Use throwaway accounts: a move cannot be repeated for 30 days, and moving a real account moves its real followers. Record the result of each step in the table below.
+
+**A. Aliases**
+1. In Agora, **Settings → Migration**, add a Mastodon account as an alias. It appears in the list, and the Agora actor (`/federation/users/<name>`) shows it in `alsoKnownAs`. In Mastodon the Agora handle is accepted as a move target.
+2. Add a handle with a typo, an account that does not exist, and a non-person account. Each is refused with a clear message.
+
+**B. Mastodon to Agora**
+1. With the alias in place and a follower on another Mastodon server, move the Mastodon account to the Agora one. The follower ends up in the Agora account's followers.
+2. Repeat with a private Agora profile. No followers arrive, as intended.
+3. **Locked target (settles a spike question).** Using three fresh Mastodon accounts (old, locked new, follower), move the follower into the locked account without touching its follow requests, and note whether the follower was accepted automatically.
+
+**C. Someone an Agora member follows moves**
+1. An Agora member follows a Mastodon account that then moves. The member follows the new account, keeps the same notification setting, and gets an `account_moved` notification.
+2. Repeat with a locked new account. The old follow stays until the new account accepts, then goes.
+
+**D. Follow lists**
+1. Export from Agora and import the file into Mastodon.
+2. Export from Mastodon and import into Agora, with a locked account, a handle that does not exist and an account you blocked in the file. Check the report. Close the page mid-import and come back.
+3. On the phone, paste a list, and export and share one.
+
+**E. Agora to Mastodon**
+1. Move an Agora account to a Mastodon account that has the alias. The warnings show first and the username must be typed. A Mastodon follower of the Agora account follows the new account. The Agora profile shows the moved banner, and its actor has `movedTo`.
+2. Try the move again: it is refused with the date it is allowed. Try it with the alias missing: the message names the handle to add.
+3. Follow the moved account from Mastodon. It is refused. Post publicly from it. Nothing reaches the Fediverse.
+4. For an account with Bluesky on: the Bluesky warning shows, a new post does not reach Bluesky, and `/.well-known/atproto-did` on its subdomain still resolves.
+
+**F. Agora to Agora** (two instances)
+1. Move an account on one instance to an account on the other. Followers follow the new account. A friend of the old account is notified and can send a friend request to the new one.
+2. A friends-only post from the new account does not reach the old account's followers.
+
+**G. Notifications and banners.** The web and the app show `account_moved`, and tapping it opens the old profile, whose banner links to the new account.
+
+**H. Servers that ignore `Move`.** Try Pleroma, Akkoma, GoToSocial and Misskey if you have access, and record which follow the new account.
+
+| Step | Result | Notes |
+|---|---|---|
+| A1 | | |
+| A2 | | |
+| B1 | | |
+| B2 | | |
+| B3 | | |
+| C1 | | |
+| C2 | | |
+| D1 | | |
+| D2 | | |
+| D3 | | |
+| E1 | | |
+| E2 | | |
+| E3 | | |
+| E4 | | |
+| F1 | | |
+| F2 | | |
+| G | | |
+| H | | |
 
 ## Fediverse relays
 

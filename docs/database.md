@@ -58,6 +58,9 @@ Migrations run automatically at startup via `store.Migrate()` in `internal/store
 | `email_notifications_enabled` | boolean | |
 | `unsubscribe_token` | text | For one-click email unsubscribe |
 | `deletion_requested_at` | timestamptz | When account deletion was requested |
+| `moved_to_actor_url` | text | Where an account that has moved went, `''` if it has not. On a cached remote profile it is set by a verified `Move` (AGORA-466); on a local account it is set when the member moves away (AGORA-468) |
+| `moved_to_handle` | text | For a local account that moved, the handle it moved to (`name@server`) |
+| `moved_at` | timestamptz | When a local account moved. The one-move-in-30-days rule is measured from it |
 | `created_at` | timestamptz | |
 
 **Indexes:** trigram indexes on `username` and `display_name` for fast ILIKE search.
@@ -415,7 +418,15 @@ Remote actors following a **local** user. `id` uuid PK, `followed_user_id` FK→
 
 ### `ap_following`
 
-Local users following a **remote** fediverse actor — the reverse of `ap_followers`. `id` uuid PK, `follower_user_id` FK→users, `followed_actor_url`, `followed_inbox_url`, `accepted` boolean (false until the remote `Accept` arrives), `notify` boolean default `false` (per-follow notification opt-in, AGORA-166), `show_in_feed` boolean default `true` (whether this follow appears in the main feed, AGORA-182; default `false` until AGORA-413), `created_at`. **Unique:** `(follower_user_id, followed_actor_url)`.
+Local users following a **remote** fediverse actor, the reverse of `ap_followers`. `id` uuid PK, `follower_user_id` FK→users, `followed_actor_url`, `followed_inbox_url`, `accepted` boolean (false until the remote `Accept` arrives), `notify` boolean default `false` (per-follow notification opt-in, AGORA-166), `show_in_feed` boolean default `true` (whether this follow appears in the main feed, AGORA-182; default `false` until AGORA-413), `moved_from_actor_url` text default `''` (the follow this one replaces after an account moved, dropped once this one is accepted, AGORA-466), `created_at`. **Unique:** `(follower_user_id, followed_actor_url)`.
+
+### `user_aliases`
+
+Other accounts a local user says are also theirs, published as `alsoKnownAs` (AGORA-465). `user_id` FK→users (cascade), `actor_url`, `handle` (as resolved, for display), `created_at`. **Primary key:** `(user_id, actor_url)`. At most four a user, enforced in the handler under a row lock.
+
+### `follow_imports` / `follow_import_rows`
+
+A follow list a member uploaded and how each line went (AGORA-467). `follow_imports`: `id` uuid PK, `user_id` FK→users (cascade), `created_at`, `finished_at` (null while it runs). `follow_import_rows`: `import_id` FK (cascade), `position`, `acct`, `notify`, `result` (`queued`, `followed`, `requested`, `already`, `skipped`, `not_found`, `failed`, `invalid`), `detail`. **Primary key:** `(import_id, position)`. The rows are the work queue and the report, so an import resumes after a restart. Only the latest three imports per member are kept.
 
 ### `ap_delivery_queue` / `page_ap_delivery_queue` / `instance_ap_delivery_queue`
 

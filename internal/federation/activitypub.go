@@ -420,6 +420,11 @@ func (s *Service) writeActorObject(w http.ResponseWriter, r *http.Request, handl
 	if aka := s.aliasURLs(u.ID); len(aka) > 0 {
 		obj["alsoKnownAs"] = aka
 	}
+	// AGORA-468: a moved account stays up as a redirect, so servers slow to act
+	// on the Move can still find where it went.
+	if to := s.movedTo(u.ID); to != "" {
+		obj["movedTo"] = to
+	}
 	if full {
 		obj["name"] = u.DisplayName
 		obj["summary"] = u.Bio
@@ -514,6 +519,9 @@ func (s *Service) BroadcastActorUpdate(userID string) {
 	}
 	if aka := s.aliasURLs(u.ID); len(aka) > 0 {
 		person["alsoKnownAs"] = aka
+	}
+	if to := s.movedTo(u.ID); to != "" {
+		person["movedTo"] = to
 	}
 	if u.AvatarURL != "" {
 		person["icon"] = map[string]string{"type": "Image", "url": s.absoluteURL(u.AvatarURL)}
@@ -1504,6 +1512,24 @@ func (s *Service) handleInboundFollowUser(followID, followerActor, objectURL, us
 		return
 	}
 	followerInbox := profile.Inbox
+
+	// AGORA-468: a moved account takes no new followers. Say no, rather than
+	// leave the follower waiting for an answer that never comes; the actor it
+	// can fetch next says where the account went.
+	if s.movedTo(u.ID) != "" {
+		followObj := map[string]any{"type": "Follow", "actor": followerActor, "object": objectURL}
+		if followID != "" {
+			followObj["id"] = followID
+		}
+		s.enqueueAPDelivery(u.ID, followerInbox, map[string]any{
+			"@context": "https://www.w3.org/ns/activitystreams",
+			"id":       s.actorURL(u.Username) + fmt.Sprintf("/rejects/%d", time.Now().UnixNano()),
+			"type":     "Reject",
+			"actor":    s.actorURL(u.Username),
+			"object":   followObj,
+		})
+		return
+	}
 
 	inserted, err := s.recordAPFollower(u.ID, followerActor, followerInbox)
 	if err != nil {
@@ -5717,6 +5743,11 @@ const apDeliveryConcurrency = 8
 const apDeliveryClaimLease = 3 * time.Minute
 
 func (s *Service) enqueueAPDeliveryRaw(userID, inboxURL string, payload []byte) {
+	// AGORA-468: this is the one place every outbound activity is queued, so a
+	// moved account goes quiet here and nowhere else needs to know about it.
+	if s.movedAndNotAllowed(userID, payload) {
+		return
+	}
 	var blocked bool
 	s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM ap_blocked_by WHERE local_user_id = $1 AND blocker_inbox_url = $2 AND blocker_inbox_url != '')`,
 		userID, inboxURL).Scan(&blocked)

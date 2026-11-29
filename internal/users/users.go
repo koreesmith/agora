@@ -45,6 +45,10 @@ type fedSender interface {
 	// confirm it is a person's account. A *federation.AliasError carries a
 	// reason that is safe to show the member; any other error is not.
 	LookupAliasTarget(userID, handle string) (actorURL, canonicalHandle string, err error)
+	// AGORA-468: moving this account to another Fediverse account. A
+	// *federation.MoveError carries a reason that is safe to show the member.
+	StartMove(userID, handle string) (actorURL, canonicalHandle string, err error)
+	MoveStatus(userID string) (*federation.MoveStatus, error)
 }
 
 // atprotoSyncer mirrors fedSender's role for the AT Proto side (AGORA-189):
@@ -97,6 +101,9 @@ func RegisterRoutes(r chi.Router, s *Service) {
 	r.Get("/users/me/aliases",          s.ListAliases)
 	r.With(limitAliasLookups()).Post("/users/me/aliases", s.AddAlias)
 	r.Delete("/users/me/aliases",       s.RemoveAlias)
+	// AGORA-468: move this account to another account, leaving a redirect.
+	r.Get("/users/me/move",             s.GetMove)
+	r.With(limitMoves()).Post("/users/me/move", s.StartMove)
 	r.Post("/users/me/avatar",          s.UploadAvatar)
 	r.Post("/users/me/cover",           s.UploadCover)
 	r.Get("/users/me/export",           s.ExportData)
@@ -212,6 +219,8 @@ func (s *Service) GetProfile(w http.ResponseWriter, r *http.Request) {
 		// too, which is what a link to it is built from. Omitted otherwise.
 		MovedToActorURL string `json:"moved_to_actor_url,omitempty"`
 		MovedToUsername string `json:"moved_to_username,omitempty"`
+		// AGORA-468: for a local account that moved, the handle it moved to.
+		MovedToHandle string `json:"moved_to_handle,omitempty"`
 	}
 	var emojisRaw string
 
@@ -219,7 +228,7 @@ func (s *Service) GetProfile(w http.ResponseWriter, r *http.Request) {
 		SELECT u.id, u.username, u.display_name, u.pronouns, u.bio, u.avatar_url, u.cover_url, u.cover_position,
 		       u.location, u.website, u.profile_private, u.hide_timeline, u.is_remote, u.remote_instance, u.ap_actor_url,
 		       u.atproto_remote_did, u.created_at, COALESCE(u.emojis::text,'{}'),
-		       COALESCE(cd.domain, ''), u.manually_approves_followers, u.moved_to_actor_url,
+		       COALESCE(cd.domain, ''), u.manually_approves_followers, u.moved_to_actor_url, u.moved_to_handle,
 		       COALESCE((SELECT m.username FROM users m WHERE u.moved_to_actor_url <> '' AND m.ap_actor_url = u.moved_to_actor_url LIMIT 1), '')
 		FROM users u
 		LEFT JOIN custom_domains cd ON cd.user_id = u.id AND cd.protocol = 'atproto'
@@ -229,7 +238,7 @@ func (s *Service) GetProfile(w http.ResponseWriter, r *http.Request) {
 		&u.ID, &u.Username, &u.DisplayName, &u.Pronouns, &u.Bio, &u.AvatarURL, &u.CoverURL, &u.CoverPosition,
 		&u.Location, &u.Website, &u.ProfilePrivate, &u.HideTimeline, &u.IsRemote, &u.RemoteInstance, &u.APActorURL,
 		&u.AtprotoRemoteDID, &u.CreatedAt, &emojisRaw, &u.CustomDomain, &u.ManuallyApprovesFollowers,
-		&u.MovedToActorURL, &u.MovedToUsername,
+		&u.MovedToActorURL, &u.MovedToHandle, &u.MovedToUsername,
 	)
 	if err != nil {
 		writeError(w, 404, "user not found")

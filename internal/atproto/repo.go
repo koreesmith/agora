@@ -2,6 +2,7 @@ package atproto
 
 import (
 	"context"
+	"errors"
 	"log"
 
 	comatproto "github.com/bluesky-social/indigo/api/atproto"
@@ -52,6 +53,12 @@ func (s *Service) commitAndPersist(
 	ctx context.Context, userID, did string, repo *arepo.Repo, bs *pgBlockstore,
 	priv *atcrypto.PrivateKeyK256, sinceRev string, ops []*comatproto.SyncSubscribeRepos_RepoOp,
 ) error {
+	// AGORA-468: an account that moved away stops publishing here. Its identity
+	// still resolves, and a delete still goes through so a post removed after the
+	// move is not left behind.
+	if s.publishingStopped(userID, ops) {
+		return ErrAccountMoved
+	}
 	bs.startRecording()
 	signer := func(_ context.Context, _ string, data []byte) ([]byte, error) {
 		return priv.HashAndSign(data)
@@ -205,4 +212,26 @@ func (s *Service) SyncProfile(userID string) {
 	}
 
 	log.Printf("atproto: synced profile record for user %s", userID)
+}
+
+// ErrAccountMoved is returned when a write is refused because the account has
+// moved to another account.
+var ErrAccountMoved = errors.New("atproto: account has moved, no longer publishing")
+
+// publishingStopped reports whether a commit should be refused: the account has
+// moved away and the commit adds or changes records. A commit of deletes only
+// is allowed.
+func (s *Service) publishingStopped(userID string, ops []*comatproto.SyncSubscribeRepos_RepoOp) bool {
+	writes := false
+	for _, op := range ops {
+		if op != nil && op.Action != "delete" {
+			writes = true
+		}
+	}
+	if !writes {
+		return false
+	}
+	var moved bool
+	s.db.QueryRow(`SELECT moved_to_actor_url <> '' FROM users WHERE id = $1`, userID).Scan(&moved)
+	return moved
 }

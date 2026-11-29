@@ -2037,4 +2037,11 @@ var schema = []string{
 		PRIMARY KEY (import_id, position)
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_follow_import_rows_queued ON follow_import_rows(import_id, position) WHERE result = 'queued'`,
+
+	// AGORA-468: a local account that has moved to another account. The URL
+	// column is the one AGORA-466 added for cached remote profiles; it now also
+	// says where a local account went. moved_at is what the one-move-in-30-days
+	// rule is measured from.
+	`ALTER TABLE users ADD COLUMN IF NOT EXISTS moved_at TIMESTAMPTZ`,
+	`ALTER TABLE users ADD COLUMN IF NOT EXISTS moved_to_handle TEXT NOT NULL DEFAULT ''`,
 }

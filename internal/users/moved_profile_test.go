@@ -74,3 +74,42 @@ func TestProfileOfAMovedAccountSaysWhereItWent(t *testing.T) {
 		t.Errorf("an account that has not moved reports moved_to_actor_url=%v", plain["moved_to_actor_url"])
 	}
 }
+
+// AGORA-468: a local account that moved says where, so its profile can show a
+// banner and link.
+func TestProfileOfAMovedLocalAccountSaysWhereItWent(t *testing.T) {
+	s, _, mkUser := aliasTestSetup(t, echoLookup)
+	moved, plain, viewer := mkUser("movedlocal"), mkUser("plainlocal"), mkUser("viewerlocal")
+	s.db.Exec(`UPDATE users SET moved_to_actor_url = 'https://new.example/users/me', moved_to_handle = 'me@new.example', moved_at = NOW(), profile_private = false WHERE id = $1`, moved)
+	s.db.Exec(`UPDATE users SET profile_private = false WHERE id = $1`, plain)
+	nameOf := func(id string) string {
+		var n string
+		s.db.QueryRow(`SELECT username FROM users WHERE id = $1`, id).Scan(&n)
+		return n
+	}
+	get := func(username string) map[string]any {
+		rc := chi.NewRouteContext()
+		rc.URLParams.Add("username", username)
+		ctx := context.WithValue(context.Background(), ctxkeys.UserID, viewer)
+		ctx = context.WithValue(ctx, chi.RouteCtxKey, rc)
+		w := httptest.NewRecorder()
+		s.GetProfile(w, httptest.NewRequest("GET", "/users/"+username, nil).WithContext(ctx))
+		var body map[string]any
+		json.Unmarshal(w.Body.Bytes(), &body)
+		return body
+	}
+	got := get(nameOf(moved))
+	if got["username"] == nil {
+		t.Fatalf("no profile came back: %v", got)
+	}
+	if got["moved_to_handle"] != "me@new.example" || got["moved_to_actor_url"] != "https://new.example/users/me" {
+		t.Errorf("moved account: %v %v", got["moved_to_handle"], got["moved_to_actor_url"])
+	}
+	other := get(nameOf(plain))
+	if other["username"] == nil {
+		t.Fatalf("no profile came back: %v", other)
+	}
+	if _, has := other["moved_to_handle"]; has {
+		t.Error("an account that has not moved reports a destination")
+	}
+}

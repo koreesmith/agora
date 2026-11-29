@@ -33,6 +33,10 @@ func (f *aliasFakeFed) GetRemoteActorStats(string) (int, int, int, string, bool,
 	return 0, 0, 0, "", false, false
 }
 func (f *aliasFakeFed) RefreshRemoteProfile(string) error { return nil }
+func (f *aliasFakeFed) StartMove(string, string) (string, string, error) { return "", "", nil }
+func (f *aliasFakeFed) MoveStatus(string) (*federation.MoveStatus, error) {
+	return &federation.MoveStatus{}, nil
+}
 func (f *aliasFakeFed) LookupAliasTarget(userID, handle string) (string, string, error) {
 	return f.lookup(userID, handle)
 }

@@ -85,3 +85,23 @@
   mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
   -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
 }
+
+
+/* AGORA-440: Reels fills the space under the top bar. dvh follows the mobile
+   browser's collapsing address bar; the vh line is the fallback. */
+.reels-viewport {
+  height: calc(100vh - 3.5rem);
+  height: calc(100dvh - 3.5rem);
+}
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* AGORA-460: the comment a notification opened the post at. */
+@keyframes comment-flash {
+  0%, 60% { box-shadow: 0 0 0 3px rgb(var(--comment-flash-rgb, 59 130 246) / 0.55); background-color: rgb(var(--comment-flash-rgb, 59 130 246) / 0.12); }
+  100%    { box-shadow: 0 0 0 3px transparent; background-color: transparent; }
+}
+.comment-flash { animation: comment-flash 3.2s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .comment-flash { animation: none; box-shadow: 0 0 0 3px rgb(59 130 246 / 0.55); }
+}

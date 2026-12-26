@@ -21,7 +21,7 @@ func Open(dsn string) (*DB, error) {
 	if err := db.Ping(); err != nil {
 		return nil, fmt.Errorf("ping: %w", err)
 	}
-	db.SetMaxOpenConns(25)
+	db.SetMaxOpenConns(maxOpenConns)
 	db.SetMaxIdleConns(5)
 	return &DB{db}, nil
 }
@@ -197,6 +197,8 @@ var schema = []string{
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, read, created_at DESC)`,
+	// AGORA-460: the comment a notification is about, so the apps can open the post at it.
+	`ALTER TABLE notifications ADD COLUMN IF NOT EXISTS comment_id UUID REFERENCES posts(id) ON DELETE SET NULL`,
 
 	// ── Reports ────────────────────────────────────────────────────────────
 	`CREATE TABLE IF NOT EXISTS reports (
@@ -246,6 +248,14 @@ var schema = []string{
 		('smtp_enabled',         'false'),
 		('logo_url',             ''),
 		('atproto_enabled',      'false'),
+		-- AGORA-438: whether the Reels Discover tab is offered. 'true' unless an
+		-- admin turns it off.
+		('reels_discover_enabled', 'true'),
+		-- AGORA-444: the longest video this instance accepts, in seconds (at most
+		-- 120), and how much video storage each account may use, in MB (0 = no
+		-- limit).
+		('video_max_seconds', '120'),
+		('video_quota_mb', '0'),
 		-- AGORA-285: 'manual' or 'auto'. Defaults to manual so the feature
 		-- can't silently start binding handles on an instance that upgrades
 		-- into it — DNS verification already proves the user controls the
@@ -695,6 +705,58 @@ var schema = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_video_jobs_user ON video_transcode_jobs(user_id, created_at DESC)`,
 
+	// ── AGORA-437: a video's shape, so players can lay it out before it loads ──
+	// 0 means unknown (older videos until the startup backfill reaches them,
+	// and remote videos whose source doesn't say).
+	`ALTER TABLE posts ADD COLUMN IF NOT EXISTS video_width       INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE posts ADD COLUMN IF NOT EXISTS video_height      INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE posts ADD COLUMN IF NOT EXISTS video_duration_ms INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE video_transcode_jobs ADD COLUMN IF NOT EXISTS video_width       INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE video_transcode_jobs ADD COLUMN IF NOT EXISTS video_height      INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE video_transcode_jobs ADD COLUMN IF NOT EXISTS video_duration_ms INTEGER NOT NULL DEFAULT 0`,
+
+	// ── AGORA-444: how much disk a video takes (the video and its thumbnail), for
+	// per-account storage limits. A post's figure is copied from its upload job.
+	`ALTER TABLE posts ADD COLUMN IF NOT EXISTS video_bytes BIGINT NOT NULL DEFAULT 0`,
+	`ALTER TABLE video_transcode_jobs ADD COLUMN IF NOT EXISTS video_bytes BIGINT NOT NULL DEFAULT 0`,
+
+	// ── AGORA-447: pinned posts. A person pins a few of their own posts to the
+	// top of their profile. The post itself decides who can see it, so this only
+	// records the choice and when it was made (newest pin first). Rows go with the
+	// post or the account.
+	`CREATE TABLE IF NOT EXISTS pinned_posts (
+		user_id   UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		post_id   UUID        NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+		pinned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (user_id, post_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_pinned_posts_post ON pinned_posts(post_id)`,
+
+	// ── AGORA-431: draft posts. What someone had in the compose box and chose to
+	// save and finish later, on any device. The composer's own fields are kept as
+	// one JSON object, so a new field in the composer needs no migration, and the
+	// uploaded files it points to are listed apart so cleaning up unused media
+	// leaves them alone.
+	`CREATE TABLE IF NOT EXISTS post_drafts (
+		id         UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
+		user_id    UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		content    TEXT        NOT NULL DEFAULT '',
+		data       JSONB       NOT NULL DEFAULT '{}',
+		media_urls TEXT[]      NOT NULL DEFAULT '{}',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_post_drafts_user ON post_drafts(user_id, updated_at DESC)`,
+
+	// ── AGORA-438: Reels ───────────────────────────────────────────────────────
+	// Which reels a user has watched, so the feed doesn't show them again.
+	`CREATE TABLE IF NOT EXISTS reel_views (
+		user_id   UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		post_id   UUID        NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+		viewed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		PRIMARY KEY (user_id, post_id)
+	)`,
+
 	// AGORA-145: per-account opt-out of standard ActivityPub federation,
 	// separate from the instance-wide federation_enabled toggle.
 	`ALTER TABLE users ADD COLUMN IF NOT EXISTS activitypub_enabled BOOLEAN NOT NULL DEFAULT true`,
@@ -1136,6 +1198,18 @@ var schema = []string{
 	`ALTER TABLE posts ALTER COLUMN published_at SET DEFAULT NOW()`,
 	`ALTER TABLE posts ALTER COLUMN published_at SET NOT NULL`,
 	`CREATE INDEX IF NOT EXISTS idx_posts_published ON posts(published_at DESC)`,
+
+	// AGORA-438: every feed counts a post's reposts and checks whether the viewer
+	// reposted it with `repost_of_id = p.id`, once per post shown, and nothing
+	// indexed that column, so each count scanned the whole posts table. Only
+	// reposts are indexed, which is a small fraction of posts.
+	`CREATE INDEX IF NOT EXISTS idx_posts_repost_of ON posts(repost_of_id) WHERE repost_of_id IS NOT NULL`,
+
+	// AGORA-438: the Reels feed. Placed here because it needs published_at.
+	// Keeps "newest videos first" fast on an instance with many posts: only
+	// the (small) video subset is indexed.
+	`CREATE INDEX IF NOT EXISTS idx_posts_video_published ON posts (published_at DESC, id DESC)
+	   WHERE video_url <> '' AND parent_id IS NULL AND deleted_at IS NULL`,
 
 	// AGORA-281: a user's claim on their own domain as a handle alias. The
 	// protocol column is what makes this table shared rather than AT-Proto-

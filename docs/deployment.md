@@ -138,6 +138,149 @@ docker compose up -d --build
 
 Migrations run automatically on startup via `db.Migrate()`.
 
+## Upgrading to v5.0.1
+
+Rebuild, don't just restart: `docker compose up -d --build`. Both nginx images
+change.
+
+* The proxies now follow the backend and frontend to a new container address.
+  Before, a restart could leave every request answering 502 until nginx was
+  restarted by hand (AGORA-476).
+* A display name or bio too long for Bluesky is shortened in the Bluesky
+  profile, which Bluesky otherwise discards whole (AGORA-475).
+* The instance reports version `5.0.1` in NodeInfo.
+
+## Upgrading to v5.0.0
+
+v5.0.0 adds Reels: a full-screen feed of short videos and a way to make them.
+Back up `./data/postgres` and `./data/uploads` first, then update as above.
+
+### What it costs you
+
+Video is the most expensive thing an instance hosts, and Reels will make
+people post more of it.
+
+- **Disk.** A transcoded 2-minute video is roughly 20 MB (see
+  [ADR-001](adr/001-video-storage-encoding-delivery.md)). A thousand videos is
+  about 20 GB, ten thousand about 200 GB. Videos are kept after their post is
+  deleted by its author, and are only removed from disk when a moderator or
+  admin takes a post down.
+- **Bandwidth.** A reel loops and is watched repeatedly, and the next one is
+  loaded ahead of time, so a video is served more often than a photo is. nginx
+  serves them straight from `./data/uploads` with range requests. If egress
+  becomes a problem, a CDN or separate media origin can sit in front of
+  `/uploads` without code changes.
+- **CPU while uploading.** Each video is transcoded with `ffmpeg` (H.264, up to
+  720p). At most two transcodes run at once. The runtime image already includes
+  `ffmpeg`; if you run Agora outside Docker, it needs `ffmpeg` and `ffprobe` with
+  the `libx264` and AAC encoders. Distribution builds that leave out `libx264`
+  (for example Fedora and RHEL's `ffmpeg-free`) will transcode nothing.
+
+### New settings
+
+All in Admin, under **Settings**, **Reels and video**. They take effect
+immediately, with no restart.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Reels Discover tab (`reels_discover_enabled`) | on | Offers the Discover tab, which shows public videos from this instance and its peers. Off leaves only the Following tab. |
+| Longest video (`video_max_seconds`) | 120 | The longest video this instance accepts, 5 to 120 seconds. People can trim a longer video down to fit, so it limits what is kept, not what is chosen. |
+| Video storage per account (`video_quota_mb`) | 0 (no limit) | Total video storage each account may use. An account at its limit must delete a video before uploading another. |
+
+Admin, under **Storage**, now shows how much disk uploads use, with video
+apart from images, and the accounts using the most video storage.
+
+### On the first start
+
+- **Two background passes** run once at startup over existing videos: one
+  records each video's size and length, the other how much disk each takes (for
+  storage limits). They run in the background, so startup isn't held up, and
+  they are safe to repeat. On an instance with many thousands of videos they
+  use some CPU for a short while.
+- **A new index** on `posts(repost_of_id)` is built. Every feed counted a
+  post's reposts by scanning the whole posts table, so the home feed, Explore
+  and profiles get faster as well. On a very large posts table the build takes
+  a moment during migration.
+
+### Federation and moderation
+
+- Reels are ordinary video posts, so they federate to the Fediverse and Bluesky
+  exactly like existing video posts. Videos now carry their width, height and
+  duration, and Bluesky videos carry their aspect ratio.
+- A reported video can be played from the report in Admin.
+- When a moderator or admin deletes **someone else's** video post, the video and
+  its thumbnail are removed from disk and the takedown is written to the audit
+  log. A person deleting their own post leaves the files in place.
+- Discover shows the same pool as Explore: this instance and its peered Agora
+  instances. Videos from the wider Fediverse and Bluesky only reach people who
+  follow those accounts, in their Following tab.
+
+### Rebuild, don't just restart
+
+The compose file changed in v5.0.0 (AGORA-458): the backend's health check now
+calls `/health`, which checks the database, instead of only testing that the
+port is open. Pull and run `docker compose up -d --build` so the new backend
+image and the new health check both take effect; `docker compose restart` alone
+keeps the old ones.
+
+* **`/health`** now returns JSON (`ok`, `ping_ms` and the database connection
+  pool's numbers) and answers `503` if the database does not reply within three
+  seconds. If you point a monitor or a load balancer at it, expect a JSON body
+  where it used to say `ok`. A stuck server now shows as `(unhealthy)` in
+  `docker compose ps`.
+* **`HEALTH_WATCHDOG`** (optional, in `.env`, off by default): set it to a number
+  such as `4` and the server exits after that many failed database checks in a
+  row (one every 15 seconds), so Docker's `restart: unless-stopped` starts it
+  again. See [If the instance freezes](#if-the-instance-freezes-v500) below for
+  what to capture first.
+
+### Database changes
+
+Nothing to run. The startup migration adds, among others, a `comment_id`
+column on notifications (AGORA-460), which is what lets a notification about a
+comment open the post at that comment. Notifications made before the upgrade
+for reactions, replies and new comments have no comment recorded and open the
+post at the top, as before.
+
+### Quote-shares from other instances
+
+A quote-share (a repost with commentary) made on another Agora instance now
+shows here as a quote card instead of the comment followed by a bare
+`RE: <link>` line (AGORA-453). It applies to posts that arrive after the
+upgrade; ones already stored keep their link.
+
+### Mobile app
+
+The v5.0.0 app needs a **new build**, not an over-the-air update: recording
+video needs a microphone permission, which is native configuration. An older app
+still works against a v5.0.0 server, and a v5.0.0 app against an older server
+hides Reels.
+
+### Version
+
+The instance now reports version `5.0.0` in NodeInfo.
+
+## If the instance freezes (v5.0.0)
+
+If every page shows only "Loading..." (or "Can't reach the server") and `docker compose restart` fixes it, the server is up but stuck waiting for the database. v5.0.0 makes that visible and can recover from it on its own.
+
+**What to look at**
+
+* `docker compose ps`: the backend now shows `(unhealthy)` when it cannot reach the database, instead of staying `(healthy)` because its port is open.
+* `curl -s http://localhost:8080/health` from inside the backend container (or `docker compose exec backend wget -qO- http://127.0.0.1:8080/health`): returns JSON with `ok`, `ping_ms` and the connection pool (`open`, `in_use`, `idle`, `max_open`, `wait_count`, `wait_seconds`). It answers 503 if the database does not reply within 3 seconds. A pool with `in_use` equal to `max_open` (25) and a growing `wait_count` means every connection is held and requests are queuing.
+* `docker compose logs backend | grep "db pool"`: a line is logged (at most once a minute) when 20 or more of the 25 connections are in use or requests had to wait for one, so the start of a freeze is in the log.
+
+**Before you restart, capture what it is stuck on**
+
+1. What the database sees (the sessions holding connections and what they are waiting for):
+   `docker compose exec postgres psql -U agora -c "select pid, state, wait_event_type, wait_event, now()-query_start as running, left(query,120) as query from pg_stat_activity where datname='agora' order by running desc limit 30;"`
+2. Whether the host is starved: `docker stats --no-stream` (a video transcode using all the CPU can stall everything).
+3. What every part of the server is doing: `docker compose kill -s SIGQUIT backend`. The server writes a dump of all its goroutines to its log and exits, and Docker restarts it. Then `docker compose logs backend > freeze.log` has the stack that was blocked, which says what held the connections.
+
+Send those three with the time it froze when reporting it.
+
+**Self-healing.** Set `HEALTH_WATCHDOG=4` in `.env` (off by default). The server then exits after 4 database checks in a row fail (one every 15 seconds, so about a minute of silence) and Docker's `restart: unless-stopped` starts it again, with a line in the log saying why. It does not fix the cause, it just removes the need to restart by hand.
+
 ## Upgrading to v4.0.0
 
 Back up `./data/postgres` and `./data/uploads` first. Then read the points

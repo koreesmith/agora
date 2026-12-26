@@ -1,11 +1,12 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { feedApi } from '../../api'
 import { useAuthStore } from '../../store/auth'
 import { formatDistanceToNow } from 'date-fns'
 import { Trash2, Send, Pencil, Reply, Image, X as XIcon, MoreHorizontal, Flag, ThumbsUp, BadgeCheck } from 'lucide-react'
 import { useMentions } from './useMentions'
+import { setReactionInCache } from '../../utils/reactionCache'
 import MentionDropdown from './MentionDropdown'
 import { isGifUrl } from '../../utils/gif'
 import { URL_TOKEN, linkHref, trimUrl } from '../../utils/linkify'
@@ -91,17 +92,21 @@ function CommentReactionsModal({ commentId, onClose }: { commentId: string; onCl
             ? <p className="text-center text-sm text-agora-400 py-6">No reactions yet</p>
             : filtered.map((r: any) => (
                 <div key={r.user_id} className="flex items-center gap-3 px-4 py-2 hover:bg-agora-50 dark:hover:bg-agora-700/50">
-                  <div className="w-8 h-8 rounded-full bg-agora-200 dark:bg-agora-700 overflow-hidden flex-shrink-0">
+                  {/* AGORA-455: each person opens their profile. */}
+                  <Link to={`/profile/${r.username}`} onClick={onClose}
+                    className="w-8 h-8 rounded-full bg-agora-200 dark:bg-agora-700 overflow-hidden flex-shrink-0 block">
                     {r.avatar_url
                       ? <img src={r.avatar_url} alt="" className="w-full h-full object-cover" />
                       : <span className="w-full h-full flex items-center justify-center text-xs font-bold text-agora-600">
                           {(r.display_name || r.username)[0].toUpperCase()}
                         </span>
                     }
-                  </div>
+                  </Link>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-agora-900 dark:text-agora-100 truncate">
-                      {r.display_name ? renderName(r.display_name, r.emojis) : r.username}
+                      <Link to={`/profile/${r.username}`} onClick={onClose} className="hover:underline">
+                        {r.display_name ? renderName(r.display_name, r.emojis) : r.username}
+                      </Link>
                     </p>
                     <p className="text-xs text-agora-400">@{r.username}</p>
                   </div>
@@ -245,6 +250,25 @@ export default function CommentsSection({ postId, postAuthorId }: { postId: stri
     queryFn: () => feedApi.getComments(postId).then(r => r.data),
   })
 
+  // AGORA-460: a notification links to /post/<id>?comment=<comment id>. Once
+  // the comments are in, centre that comment and flash it so it can be found in
+  // a long thread. Done once per link, and again a moment later because images
+  // above it can still be loading and shift it.
+  const [searchParams] = useSearchParams()
+  const targetComment = searchParams.get('comment')
+  const jumpedTo = useRef('')
+  useEffect(() => {
+    if (!targetComment || !data || jumpedTo.current === `${postId}:${targetComment}`) return
+    const el = document.getElementById(`comment-${targetComment}`)
+    if (!el) return // deleted, or not on this post: the post is shown as usual
+    jumpedTo.current = `${postId}:${targetComment}`
+    const go = () => el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    setTimeout(go, 100)
+    setTimeout(go, 800)
+    el.classList.add('comment-flash')
+    setTimeout(() => el.classList.remove('comment-flash'), 3200)
+  }, [targetComment, data, postId])
+
   const create = useMutation({
     mutationFn: () => feedApi.createComment(postId, { content: text, image_url: imageUrl }),
     onSuccess: () => {
@@ -260,21 +284,32 @@ export default function CommentsSection({ postId, postAuthorId }: { postId: stri
     onSuccess: () => qc.invalidateQueries({ queryKey: ['comments', postId] }),
   })
 
+  // AGORA-461: as for posts (AGORA-456), the reaction shows at once and the
+  // thread is not fetched again; if the server does not take it, it goes back.
+  const [reactionError, setReactionError] = useState('')
   const reactComment = useMutation({
-    mutationFn: ({ id, type }: { id: string; type: string | null }) =>
+    mutationFn: ({ id, type }: { id: string; type: string | null; prev: string }) =>
       type ? feedApi.reactPost(id, type) : feedApi.unreactPost(id),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['comments', postId] }),
+    onError: (_e, vars) => {
+      setReactionInCache(qc, vars.id, vars.prev)
+      setReactionError("Couldn't save your reaction. Check your connection.")
+      setTimeout(() => setReactionError(''), 3500)
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['comments', postId], refetchType: 'none' }),
   })
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ['comments', postId] })
   const comments = data?.comments || []
 
   const handleReact = (id: string, myReaction: string, type: string) => {
-    reactComment.mutate({ id, type: myReaction === type ? null : type })
+    const next = myReaction === type ? '' : type
+    setReactionInCache(qc, id, next)
+    reactComment.mutate({ id, type: next || null, prev: myReaction || '' })
   }
 
   return (
     <div className="mt-4 pt-4 border-t border-agora-100 dark:border-agora-700 space-y-3">
+      {reactionError && <p role="status" className="text-xs text-red-500">{reactionError}</p>}
       {comments.map((c: any) => (
         <div key={c.id}>
           <CommentRow
@@ -498,7 +533,7 @@ function CommentRow({ comment: c, postId, postAuthorId, currentUserId, currentUs
   const reactionCount: number = c.reaction_count || 0
 
   return (
-    <div className="flex gap-2">
+    <div id={`comment-${c.id}`} className="flex gap-2 scroll-mt-24 rounded-xl">
       <Link to={`/profile/${c.username}`} className="flex-shrink-0">
         <div className={`${avatarSize} rounded-full bg-agora-200 dark:bg-agora-700 overflow-hidden`}>
           {c.avatar_url

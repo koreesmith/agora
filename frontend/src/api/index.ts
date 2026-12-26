@@ -49,6 +49,9 @@ export const feedApi = {
   createPost:    (data: any)               => api.post('/posts', data),
   getPost:       (id: string)              => api.get(`/posts/${id}`),
   deletePost:    (id: string)              => api.delete(`/posts/${id}`),
+  // AGORA-447: pin one of your own posts to the top of your profile (at most 3)
+  pinPost:       (id: string)              => api.post(`/posts/${id}/pin`),
+  unpinPost:     (id: string)              => api.delete(`/posts/${id}/pin`),
   // image_alts alone re-describes the post's existing images (AGORA-400).
   editPost:      (id: string, data: { content?: string, image_url?: string, image_alts?: string[], visibility?: string, friend_list_id?: string, content_warning?: string }) => api.patch(`/posts/${id}`, data),
   likePost:      (id: string)              => api.post(`/posts/${id}/like`),
@@ -80,6 +83,23 @@ export const feedApi = {
   },
   // AGORA-137: poll async video transcode job status
   getVideoJob:   (jobId: string) => api.get(`/media/jobs/${jobId}`),
+  // AGORA-441 (server side AGORA-439): upload a video with an optional trim and
+  // cover frame. Times are milliseconds; cover is within the trimmed clip. Pass
+  // a signal to be able to cancel the upload.
+  uploadVideo:   (file: Blob, opts: { filename?: string, trimStartMs?: number, trimEndMs?: number, coverMs?: number },
+                  onProgress?: (ratio: number) => void, signal?: AbortSignal) => {
+    const form = new FormData()
+    form.append('file', file, opts.filename || (file as File).name || 'reel')
+    if (opts.trimStartMs != null) form.append('trim_start_ms', String(Math.max(0, Math.round(opts.trimStartMs))))
+    if (opts.trimEndMs != null)   form.append('trim_end_ms',   String(Math.max(0, Math.round(opts.trimEndMs))))
+    if (opts.coverMs != null)     form.append('cover_ms',      String(Math.max(0, Math.round(opts.coverMs))))
+    return api.post('/media/upload?category=videos', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 0, // a large video on a slow connection takes as long as it takes
+      signal,
+      onUploadProgress: (e) => { if (onProgress && e.total) onProgress(e.loaded / e.total) },
+    })
+  },
 }
 
 // ── Users ─────────────────────────────────────────────────────────────────────
@@ -276,6 +296,8 @@ export const adminApi = {
   rejectWaitlist:  (id: string) => api.delete(`/admin/waitlist/${id}`),
   // Media cleanup
   scanOrphans:   () => api.get('/admin/media/orphans'),
+  // AGORA-444: uploads on disk, video apart from images
+  mediaStorage:  (refresh = false) => api.get('/admin/media/storage', { params: refresh ? { refresh: 1 } : undefined }),
   deleteOrphans: () => api.delete('/admin/media/orphans'),
   // Remote media cache (AGORA-380)
   getRemoteMediaCache:    ()          => api.get('/admin/media/remote-cache'),
@@ -386,6 +408,21 @@ export const instanceApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
   },
+}
+
+// AGORA-440: the Reels feed. tab is 'following' or 'discover'; cursor is the
+// previous page's next_cursor; include_viewed brings back watched videos.
+export const reelsApi = {
+  list:   (params: { tab: string, cursor?: string, limit?: number, include_viewed?: boolean }) => api.get('/reels', { params }),
+  viewed: (id: string) => api.post(`/reels/${id}/viewed`),
+}
+
+// AGORA-431: draft posts. data is the composer's own fields, kept as sent.
+export const draftsApi = {
+  list:   ()                                      => api.get('/drafts'),
+  create: (data: { content: string, data: any }) => api.post('/drafts', data),
+  update: (id: string, data: { content: string, data: any }) => api.put(`/drafts/${id}`, data),
+  remove: (id: string)                            => api.delete(`/drafts/${id}`),
 }
 
 // ── Blocks ────────────────────────────────────────────────────────────────────

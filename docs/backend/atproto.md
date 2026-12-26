@@ -74,13 +74,17 @@ Before this, every write path ran as a detached goroutine doing an unsynchronize
 | Post delete | `repo.DeleteRecord` | No Tombstone object; the firehose commit itself records the deletion |
 | Comment/reply | `app.bsky.feed.post` with `Reply.Parent` **and** `Reply.Root` strong-refs | Unlike ActivityPub's single `inReplyTo`, AT Proto requires both the immediate parent and the thread root on every reply |
 | Like / repost | `app.bsky.feed.like` / `app.bsky.feed.repost`, `Subject` = strong-ref | `deliverInteraction` |
+| Repost of a Bluesky post with a trigger warning or the sharer's own comment (AGORA-459) | An `app.bsky.feed.post` quote post: `app.bsky.embed.record` strong-ref to the original, text = `CW: <warning>` then the comment, plus the `agora-content-warning` label. A native repost record has no text or labels, so it can only carry a bare repost. Not public, or neither a warning nor a comment: the plain repost record, as before | `broadcastQuoteRepost` (`repost_quote.go`); undone by `DeliverUnannounce` like any post |
 | Unlike / unrepost | `repo.DeleteRecord` | `undoInteraction` — not gated on the opt-out toggle |
 | Native Bluesky follow | `app.bsky.graph.follow` | `followBlueskyActor` — unilateral, no accept/reject the way ActivityPub Follow has |
 | Profile | `app.bsky.actor.profile`, fixed rkey `"self"` | `SyncProfile` — a singleton, needs `PutRecord` on first write and `UpdateRecord` thereafter since neither call is a true upsert |
 | Post images (≤4) | `app.bsky.embed.images`, each a content-addressed blob | `blob.go` |
 | Avatar / banner | Same blob path, into the profile record's `Avatar`/`Banner` | Cover photos have no field on the lightweight `ProfileViewBasic` shape most read paths see — only the detailed `getProfile` response carries a banner, so `followBlueskyActor` opportunistically caches it at follow time, the one point a detailed profile is fetched |
 | Content warning | A custom self-label `agora-content-warning` | `labels.go` — deliberately not one of Bluesky's built-in adult-content categories, since Agora's CW is free text unrelated to those fixed categories |
+| Over-length profile text | Display name cut to 64 and bio to 256, with `"…"` | The same silent-drop failure as an over-length post, but worse: the AppView discards the *whole* `app.bsky.actor.profile` record, so the name and avatar vanish along with the text that was too long, while the PDS, relay and `getBlob` all look healthy. `clampProfileText` in `SyncProfile` shortens only what is sent to Bluesky; the stored profile keeps the full text (AGORA-475) |
 | Over-length post | Truncated, with `"…\n\n" + permalink` appended | Bluesky's AppView silently drops (never indexes) any `app.bsky.feed.post.text` over 300 graphemes, with no error surfaced back — `truncateForBluesky` avoids that fate entirely rather than erroring (AGORA-256) |
+
+Bluesky shows no custom label, so the label alone makes a warning invisible there. Reposts that are sent as text (a repost of a post that is not on Bluesky, and a quote post of a Bluesky one, AGORA-459) therefore also start with a `CW: <warning>` line (`warningLine`/`withWarning` in `labels.go`). Ordinary posts still carry the label only.
 
 ## Inbound: AT Proto → Agora posts
 
@@ -98,7 +102,7 @@ Embed handling (`storeInboundEmbed` and friends):
 | Bluesky embed | Agora storage |
 |---|---|
 | `app.bsky.embed.images` | `posts.image_url` / `post_photos` |
-| `app.bsky.embed.video` | `posts.video_url`/`video_thumb_url` (an HLS `.m3u8` playlist, not an mp4) |
+| `app.bsky.embed.video` | `posts.video_url`/`video_thumb_url` (an HLS `.m3u8` playlist, not an mp4), and `posts.video_width`/`video_height` from the embed's `aspectRatio` when present. Bluesky doesn't send a length, so `video_duration_ms` stays 0. An outgoing video record carries `aspectRatio` when Agora knows the video's size |
 | `app.bsky.embed.external` | `posts.link_url/link_title/link_description/link_image/link_domain` — Bluesky has no distinct GIF embed type, so a GIF picked from Bluesky's own composer is just an external link embed too |
 | `app.bsky.embed.record` (quote post) | The quoted post is ingested as a real local post and `repost_of_id` is set to it — one level deep only, no recursive quote-of-quote resolution |
 | `#tag` richtext facets | `post_hashtags` rows, lowercased and deduped |

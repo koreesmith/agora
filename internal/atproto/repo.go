@@ -155,6 +155,8 @@ func (s *Service) SyncProfile(userID string) {
 	repo, bs := s.getOrCreateRepo(ctx, userID, did, repoHead)
 
 	rec := &bsky.ActorProfile{LexiconTypeID: "app.bsky.actor.profile"}
+	displayName = clampProfileText(displayName, maxProfileNameLen)
+	bio = clampProfileText(bio, maxProfileBioLen)
 	if displayName != "" {
 		rec.DisplayName = &displayName
 	}
@@ -205,4 +207,35 @@ func (s *Service) SyncProfile(userID string) {
 	}
 
 	log.Printf("atproto: synced profile record for user %s", userID)
+}
+
+// Bluesky's app.bsky.actor.profile lexicon caps displayName at 64 graphemes and
+// description at 256. The AppView validates a record on ingest and drops the
+// whole thing when either is over, so the profile loses its name and avatar
+// along with the text that was too long. Agora and the Fediverse allow longer
+// bios, so what is sent here is shortened; the stored profile is untouched.
+const (
+	maxProfileNameLen = 64
+	maxProfileBioLen  = 256
+)
+
+// clampProfileText shortens s to at most max characters, ending in an
+// ellipsis when it had to cut. It counts runes, which is never fewer than the
+// grapheme count the lexicon limits, so the result always fits.
+func clampProfileText(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	r = r[:max-1]
+	// Don't leave a joiner or variation selector dangling off a cut emoji.
+	for len(r) > 0 {
+		c := r[len(r)-1]
+		if c == '\u200d' || c == '\ufe0f' || c == ' ' || c == '\n' || c == '\t' {
+			r = r[:len(r)-1]
+			continue
+		}
+		break
+	}
+	return string(r) + "\u2026"
 }

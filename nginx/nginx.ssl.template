@@ -66,6 +66,21 @@ http {
     # apart from the backend actually being down.
     limit_req_status 429;
 
+    # AGORA-476: Docker can give a restarted container a different address.
+    # A name in proxy_pass is looked up once, when nginx starts, so these
+    # upstreams ask Docker's DNS again ("resolve") and follow the change.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    resolver_timeout 5s;
+
+    upstream agora_frontend {
+        zone agora_frontend 64k;
+        server frontend:80 resolve;
+    }
+    upstream agora_backend {
+        zone agora_backend 64k;
+        server backend:8080 resolve;
+    }
+
     # ── Redirect all HTTP to HTTPS ────────────────────────────────────────────
     server {
         listen 80;
@@ -135,7 +150,7 @@ http {
 
         # ── Video upload — large body + long timeout for transcoding ─────────
         location /api/media/upload {
-            proxy_pass         http://frontend:80/api/media/upload;
+            proxy_pass         http://agora_frontend/api/media/upload;
             proxy_http_version 1.1;
             proxy_set_header Host               $host;
             proxy_set_header X-Real-IP          $remote_addr;
@@ -151,7 +166,7 @@ http {
         # ── API ───────────────────────────────────────────────────────────────
         location /api/auth/ {
             limit_req zone=auth burst=5 nodelay;
-            proxy_pass         http://frontend:80/api/auth/;
+            proxy_pass         http://agora_frontend/api/auth/;
             proxy_http_version 1.1;
             proxy_set_header Host               $host;
             proxy_set_header X-Real-IP          $remote_addr;
@@ -161,7 +176,7 @@ http {
 
         location /api/ {
             limit_req zone=api burst=100 nodelay;
-            proxy_pass         http://frontend:80/api/;
+            proxy_pass         http://agora_frontend/api/;
             proxy_http_version 1.1;
             proxy_set_header Host               $host;
             proxy_set_header X-Real-IP          $remote_addr;
@@ -180,7 +195,7 @@ http {
         # exact `=` location over a prefix match).
         location = /.well-known/did.json {
             limit_req zone=atproto burst=20 nodelay;
-            proxy_pass http://frontend:80/.well-known/did.json;
+            proxy_pass http://agora_frontend/.well-known/did.json;
             proxy_http_version 1.1;
             proxy_set_header Host      $host;
             proxy_set_header X-Real-IP $remote_addr;
@@ -188,7 +203,7 @@ http {
 
         location = /.well-known/atproto-did {
             limit_req zone=atproto burst=20 nodelay;
-            proxy_pass http://frontend:80/.well-known/atproto-did;
+            proxy_pass http://agora_frontend/.well-known/atproto-did;
             proxy_http_version 1.1;
             proxy_set_header Host      $host;
             proxy_set_header X-Real-IP $remote_addr;
@@ -196,7 +211,7 @@ http {
 
         location /.well-known/ {
             limit_req zone=federation burst=20 nodelay;
-            proxy_pass http://frontend:80/.well-known/;
+            proxy_pass http://agora_frontend/.well-known/;
             proxy_http_version 1.1;
             proxy_set_header Host      $host;
             proxy_set_header X-Real-IP $remote_addr;
@@ -204,7 +219,7 @@ http {
 
         location /federation/ {
             limit_req zone=federation burst=20 nodelay;
-            proxy_pass http://frontend:80/federation/;
+            proxy_pass http://agora_frontend/federation/;
             proxy_http_version 1.1;
             proxy_set_header Host      $host;
             proxy_set_header X-Real-IP $remote_addr;
@@ -220,7 +235,7 @@ http {
         # reconnect cadence is a very different shape from a burst of short reads.
         location = /xrpc/com.atproto.sync.subscribeRepos {
             limit_req zone=firehose burst=5 nodelay;
-            proxy_pass http://frontend:80/xrpc/com.atproto.sync.subscribeRepos;
+            proxy_pass http://agora_frontend/xrpc/com.atproto.sync.subscribeRepos;
             proxy_http_version 1.1;
             proxy_set_header Host       $host;
             proxy_set_header X-Real-IP  $remote_addr;
@@ -234,7 +249,7 @@ http {
         # websocket, so no Upgrade passthrough/long timeout needed.
         location /xrpc/ {
             limit_req zone=atproto burst=20 nodelay;
-            proxy_pass http://frontend:80/xrpc/;
+            proxy_pass http://agora_frontend/xrpc/;
             proxy_http_version 1.1;
             proxy_set_header Host       $host;
             proxy_set_header X-Real-IP  $remote_addr;
@@ -245,12 +260,11 @@ http {
         # profile's title, description and image in the Open Graph and
         # Twitter tags, which is what iMessage, Slack, Discord, Bluesky and
         # Mastodon read for a link card. If the backend errors or is down, the
-        # page is served straight from the frontend as before. A rewrite rather
-        # than a variable in proxy_pass, so "backend" is resolved once at
-        # startup like every other upstream here.
+        # page is served straight from the frontend as before. A rewrite, because
+        # the backend serves these pages under /linkpreview/.
         location ~ ^/(post|profile)/ {
             rewrite ^/(.*)$ /linkpreview/$1 break;
-            proxy_pass         http://backend:8080;
+            proxy_pass         http://agora_backend;
             proxy_http_version 1.1;
             proxy_set_header Host               $host;
             proxy_set_header X-Real-IP          $remote_addr;
@@ -265,7 +279,7 @@ http {
         location @spa {
             # Undo the rewrite above, or the frontend is asked for /linkpreview/...
             rewrite ^/linkpreview(/.*)$ $1 break;
-            proxy_pass         http://frontend:80;
+            proxy_pass         http://agora_frontend;
             proxy_http_version 1.1;
             proxy_set_header Host               $host;
             proxy_set_header X-Real-IP          $remote_addr;
@@ -275,7 +289,7 @@ http {
 
         # ── SPA ───────────────────────────────────────────────────────────────
         location / {
-            proxy_pass         http://frontend:80;
+            proxy_pass         http://agora_frontend;
             proxy_http_version 1.1;
             proxy_set_header Host               $host;
             proxy_set_header X-Real-IP          $remote_addr;

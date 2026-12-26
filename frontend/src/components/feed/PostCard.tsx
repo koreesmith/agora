@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { MessageCircle, Repeat2, Trash2, Flag, Globe, Users, Lock, MoreHorizontal, X, Pencil, AlertTriangle, ExternalLink, ArrowRight, ChevronLeft, ChevronRight, ThumbsUp, EyeOff, Bookmark } from 'lucide-react'
+import { MessageCircle, Repeat2, Trash2, Flag, Globe, Users, Lock, MoreHorizontal, X, Pencil, AlertTriangle, ExternalLink, ArrowRight, ChevronLeft, ChevronRight, ThumbsUp, EyeOff, Bookmark, Pin, PinOff } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { feedApi, friendsApi, hiddenPostsApi, bookmarksApi } from '../../api'
 import { useAuthStore } from '../../store/auth'
@@ -18,8 +18,9 @@ import MentionTextarea from './MentionTextarea'
 // ── Reaction config ───────────────────────────────────────────────────────────
 
 import { REACTIONS, REACTION_MAP } from '../../utils/reactions'
+import { setReactionInCache, withReaction } from '../../utils/reactionCache'
 
-interface Post {
+export interface Post {
   id: string
   author_id: string
   author_username: string
@@ -110,6 +111,12 @@ interface Post {
   // Video (AGORA-119)
   video_url?: string
   video_thumb_url?: string
+  // AGORA-447: the author has pinned this post to their profile
+  pinned?: boolean
+  // AGORA-437: the video's size and length; absent while unknown
+  video_width?: number
+  video_height?: number
+  video_duration_ms?: number
   // Page attribution (AGORA-109)
   page_id?: string
   page_slug?: string
@@ -255,17 +262,21 @@ function ReactionsModal({ postId, onClose }: { postId: string; onClose: () => vo
             ? <p className="text-center text-sm text-agora-400 py-6">No reactions yet</p>
             : filtered.map((r: any) => (
                 <div key={r.user_id} className="flex items-center gap-3 px-4 py-2 hover:bg-agora-50 dark:hover:bg-agora-700/50">
-                  <div className="w-8 h-8 rounded-full bg-agora-200 dark:bg-agora-700 overflow-hidden flex-shrink-0">
+                  {/* AGORA-452: each person opens their profile. */}
+                  <Link to={`/profile/${r.username}`} onClick={onClose}
+                    className="w-8 h-8 rounded-full bg-agora-200 dark:bg-agora-700 overflow-hidden flex-shrink-0 block">
                     {r.avatar_url
                       ? <img src={r.avatar_url} alt="" className="w-full h-full object-cover" />
                       : <span className="w-full h-full flex items-center justify-center text-xs font-bold text-agora-600">
                           {(r.display_name || r.username)[0].toUpperCase()}
                         </span>
                     }
-                  </div>
+                  </Link>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-agora-900 dark:text-agora-100 truncate">
-                      {r.display_name ? renderName(r.display_name, r.emojis) : r.username}
+                      <Link to={`/profile/${r.username}`} onClick={onClose} className="hover:underline">
+                        {r.display_name ? renderName(r.display_name, r.emojis) : r.username}
+                      </Link>
                     </p>
                     <p className="text-xs text-agora-400">@{r.username}</p>
                   </div>
@@ -424,7 +435,7 @@ function PollWidget({ post, onVote, invalidate }: { post: Post; onVote: (id: str
 
 // ── PostCard ──────────────────────────────────────────────────────────────────
 
-export default function PostCard({ post, invalidateKey = 'feed', detail = false }: { post: Post, invalidateKey?: string, detail?: boolean }) {
+export default function PostCard({ post, invalidateKey = 'feed', detail = false, showPinned = false }: { post: Post, invalidateKey?: string, detail?: boolean, showPinned?: boolean }) {
   const [lightboxPhotos, setLightboxPhotos] = useState<string[] | null>(null)
   const [lightboxIdx, setLightboxIdx] = useState(0)
   // AGORA-400: the post's images and their descriptions, in the same order
@@ -481,33 +492,36 @@ export default function PostCard({ post, invalidateKey = 'feed', detail = false 
     },
   })
 
-  // Optimistic reaction state — holds until the refetched prop catches up
-  // undefined = use post.my_reaction; null = optimistically removed; string = optimistically set
-  const [optimisticReaction, setOptimisticReaction] = useState<string | null | undefined>(undefined)
-  const myReaction = optimisticReaction !== undefined ? (optimisticReaction ?? '') : (post.my_reaction ?? '')
+  // AGORA-456: the reaction shows at once and the list is not fetched again.
+  // The post is changed in place in the query cache, so every list that holds
+  // it updates; `shown` carries the same change for a card whose post is not
+  // in the cache. If the server does not take the reaction, both go back.
+  const [override, setOverride] = useState<Post | null>(null)
+  useEffect(() => { setOverride(null) }, [post.my_reaction, post.reaction_count])
+  const shown: Post = override ?? post
+  const myReaction = shown.my_reaction ?? ''
 
-  // Once the server-returned prop matches the optimistic value, clear the override
-  useEffect(() => {
-    if (optimisticReaction === null && !post.my_reaction) setOptimisticReaction(undefined)
-    if (typeof optimisticReaction === 'string' && post.my_reaction === optimisticReaction) setOptimisticReaction(undefined)
-  }, [post.my_reaction])
-
-  // Reaction mutation — picks or removes
   const react = useMutation({
-    mutationFn: (type: string | null) =>
+    mutationFn: ({ type }: { type: string | null; prev: string }) =>
       type ? feedApi.reactPost(post.id, type) : feedApi.unreactPost(post.id),
-    onSettled: () => invalidate(),
+    onError: (_e, vars) => {
+      setOverride(null)
+      setReactionInCache(qc, post.id, vars.prev)
+      setReactionError("Couldn't save your reaction. Check your connection.")
+      setTimeout(() => setReactionError(''), 3500)
+    },
+    // Out of date, not refetched: it refreshes the next time it would anyway.
+    onSuccess: () => qc.invalidateQueries({ queryKey: [invalidateKey], refetchType: 'none' }),
   })
+  const [reactionError, setReactionError] = useState('')
 
   const handleReactionPick = (type: string) => {
     setShowReactionPicker(false)
-    if (myReaction === type) {
-      setOptimisticReaction(null)
-      react.mutate(null)
-    } else {
-      setOptimisticReaction(type)
-      react.mutate(type)
-    }
+    const prev = myReaction
+    const next = prev === type ? '' : type
+    setOverride(withReaction(shown, next))
+    setReactionInCache(qc, post.id, next)
+    react.mutate({ type: next || null, prev })
   }
 
   // Keep a stable ref so document listeners avoid stale closures
@@ -555,6 +569,19 @@ export default function PostCard({ post, invalidateKey = 'feed', detail = false 
     onSuccess: invalidate,
   })
 
+  // AGORA-447: pin or unpin one of your own posts. The label follows the server's
+  // answer rather than guessing, and a refusal (the limit, a kind of post that
+  // can't be pinned) is shown as it was written.
+  const [pinned, setPinned] = useState(!!post.pinned)
+  useEffect(() => setPinned(!!post.pinned), [post.pinned])
+  const togglePin = useMutation({
+    mutationFn: (pin: boolean) => pin ? feedApi.pinPost(post.id) : feedApi.unpinPost(post.id),
+    onSuccess: (_r, pin) => {
+      setPinned(pin)
+      qc.invalidateQueries({ queryKey: ['user-posts'] })
+    },
+    onError: (e: any) => alert(e.response?.data?.error || 'Could not update the pin'),
+  })
   // AGORA-429: the saved state is optimistic and re-synced from the post when
   // the list reloads. Only the bookmarks list is refetched, not the timeline
   // the card is sitting in, so saving a post never reshuffles the feed.
@@ -613,9 +640,18 @@ export default function PostCard({ post, invalidateKey = 'feed', detail = false 
 
   const isOwn = user?.id === post.author_id
   const canDelete = isOwn || user?.role === 'admin' || user?.role === 'moderator'
+  // Your own top-level posts on your profile: not a repost, a wall post, a group
+  // post or a page post. The server says no to the rest in any case.
+  const canPin = isOwn && !post.repost_of_id && !post.wall_user_id && !post.group_slug && !post.page_id
 
   return (
     <div className={`card p-4 ${post.group_slug ? 'border-l-4 border-agora-400 dark:border-agora-500' : ''}`}>
+      {/* AGORA-447: on a profile, a pinned post says so */}
+      {showPinned && post.pinned && (
+        <div className="flex items-center gap-1.5 text-xs font-medium text-agora-500 dark:text-agora-400 mb-2">
+          <Pin size={12} /> Pinned
+        </div>
+      )}
       {showReport && (
         <ReportModal postId={post.id} onClose={() => setShowReport(false)} />
       )}
@@ -733,6 +769,14 @@ export default function PostCard({ post, invalidateKey = 'feed', detail = false 
                       <button onClick={() => { setEditing(true); setEditContent(post.content); setEditVisibility(post.visibility); setEditFriendListId(post.friend_list_id || ''); setEditTwEnabled(!!post.content_warning); setEditTwLabel(post.content_warning || ''); setEditAlts(photoAlts); setShowMenu(false) }}
                         className="flex items-center gap-2 w-full px-3 py-2 text-sm text-agora-600 dark:text-agora-300 hover:bg-agora-50 dark:hover:bg-agora-700">
                         <Pencil size={14} /> Edit
+                      </button>
+                    )}
+                    {/* AGORA-447 */}
+                    {canPin && (
+                      <button onClick={() => { togglePin.mutate(!pinned); setShowMenu(false) }}
+                        disabled={togglePin.isPending}
+                        className="flex items-center gap-2 w-full px-3 py-2 text-sm text-agora-600 dark:text-agora-300 hover:bg-agora-50 dark:hover:bg-agora-700">
+                        {pinned ? <><PinOff size={14} /> Unpin from profile</> : <><Pin size={14} /> Pin to profile</>}
                       </button>
                     )}
                     {canDelete && (
@@ -1272,7 +1316,7 @@ export default function PostCard({ post, invalidateKey = 'feed', detail = false 
                     <span className="flex items-center text-base leading-none" style={{lineHeight:1}}>
                       {myReaction ? REACTION_MAP[myReaction]?.emoji : <ThumbsUp size={16} />}
                     </span>
-                    <span className="text-sm">{post.reaction_count || ''}</span>
+                    <span className="text-sm">{shown.reaction_count || ''}</span>
                   </button>
                   {showReactionPicker && (
                     <ReactionPicker activeReaction={myReaction || undefined} highlightedReaction={highlightedReaction} />
@@ -1332,11 +1376,12 @@ export default function PostCard({ post, invalidateKey = 'feed', detail = false 
 
             {/* Reaction summary bar */}
             <ReactionBar
-              counts={post.reaction_counts || {}}
-              total={post.reaction_count || 0}
+              counts={shown.reaction_counts || {}}
+              total={shown.reaction_count || 0}
               myReaction={myReaction}
               onOpenModal={() => setShowReactionsModal(true)}
             />
+            {reactionError && <p role="status" className="text-xs text-red-500 mt-1">{reactionError}</p>}
           </div>
         </div>
       </div>

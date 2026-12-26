@@ -179,6 +179,9 @@ func RegisterRoutes(r chi.Router, s *Service) {
 	r.Delete("/posts/{id}/bookmark",             s.RemoveBookmark) // AGORA-429
 	r.Get("/bookmarks",                          s.ListBookmarks)  // AGORA-429
 	registerKeywordMuteRoutes(r, s)                                // AGORA-428
+	registerReelsRoutes(r, s)                                      // AGORA-438
+	registerPinRoutes(r, s)                                        // AGORA-447
+	registerDraftRoutes(r, s)                                      // AGORA-431
 	r.Post("/posts/{id}/comments",                s.CreateComment)
 	r.Delete("/posts/{id}/comments/{commentID}", s.DeleteComment)
 	r.Patch("/posts/{id}/comments/{commentID}",  s.EditComment)
@@ -1012,7 +1015,9 @@ func (s *Service) GetUserPosts(w http.ResponseWriter, r *http.Request) {
 		viewerParam = nil
 	}
 
-	rows, err := s.db.Query(`
+	// AGORA-447: the same query serves the page of posts and, on the first page,
+	// the posts the author has pinned, so the audience rules are written once.
+	profileQuery := `
 		SELECT p.id, p.author_id, u.username, u.display_name, u.pronouns, u.avatar_url,
 		       p.content, p.image_url, p.visibility, p.community_group_id, p.group_id,
 			       cg.name, cg.slug,
@@ -1038,7 +1043,9 @@ func (s *Service) GetUserPosts(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN pages pg ON pg.id = p.page_id
 		WHERE p.author_id = $2 AND p.parent_id IS NULL AND p.deleted_at IS NULL
 		  AND p.wall_user_id IS NULL
-		  AND `+visFilter+`
+		  AND ` + visFilter
+
+	rows, err := s.db.Query(profileQuery+`
 		ORDER BY p.published_at DESC, p.id DESC LIMIT $3 OFFSET $4
 	`, viewerParam, authorID, limit, offset)
 	if err != nil {
@@ -1054,7 +1061,18 @@ func (s *Service) GetUserPosts(w http.ResponseWriter, r *http.Request) {
 	s.enrichPolls(posts, viewerID)
 	s.enrichPhotos(posts)
 	s.enrichExternalOnly(posts) // AGORA-372: badges the author's own external_only posts
-	writeJSON(w, 200, map[string]any{"posts": posts})
+	resp := map[string]any{"posts": posts}
+
+	// AGORA-447: the first page also carries the author's pinned posts, newest pin
+	// first, limited to the ones this viewer may see. They are in addition to the
+	// page, which still holds every post in its usual place, so paging is
+	// unchanged and a client that doesn't know about pins shows the same profile
+	// it always did. A client that does, shows these first and leaves them out of
+	// the list below.
+	if offset == 0 {
+		resp["pinned_posts"] = s.profilePinnedPosts(profileQuery, viewerParam, viewerID, authorID)
+	}
+	writeJSON(w, 200, resp)
 }
 
 // ── Post CRUD ─────────────────────────────────────────────────────────────────
@@ -1079,6 +1097,8 @@ func (s *Service) CreatePost(w http.ResponseWriter, r *http.Request) {
 		LinkDescription string   `json:"link_description"`
 		LinkImage       string   `json:"link_image"`
 		LinkDomain      string   `json:"link_domain"`
+		// AGORA-431: the draft this post was written from, removed once it is posted.
+		DraftID              string   `json:"draft_id"`
 		PollOptions          []string `json:"poll_options"`
 		PollExpiresHours     int      `json:"poll_expires_hours"`
 		PollMultipleChoice   bool     `json:"poll_multiple_choice"`
@@ -1244,6 +1264,13 @@ func (s *Service) CreatePost(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, 500, "could not create post")
 		return
+	}
+
+	s.applyUploadedVideoMeta(id, userID, req.VideoURL) // AGORA-437
+	// AGORA-431: a post written from a draft takes the draft with it, in the same
+	// request, so a failure to clean up afterwards can't leave a stale copy behind.
+	if req.DraftID != "" {
+		s.db.Exec(`DELETE FROM post_drafts WHERE id = $1::uuid AND user_id = $2`, req.DraftID, userID)
 	}
 
 	// Insert poll options if provided
@@ -1503,6 +1530,20 @@ func (s *Service) DeletePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.db.Exec(`UPDATE posts SET deleted_at = NOW() WHERE id = $1`, id)
+	s.db.Exec(`DELETE FROM pinned_posts WHERE post_id = $1`, id) // AGORA-447: frees the slot
+	// AGORA-444: a moderator or admin removing someone else's video is a
+	// takedown, and the file has to be gone, not just hidden. The author
+	// deleting their own post is unchanged.
+	if authorID != userID && (role == "admin" || role == "moderator") && s.media != nil {
+		var videoURL, thumbURL string
+		s.db.QueryRow(`SELECT video_url, video_thumb_url FROM posts WHERE id = $1`, id).Scan(&videoURL, &thumbURL)
+		// A remote video, or a Bluesky playlist, has no file here to remove.
+		if n := s.media.RemoveVideoFiles(videoURL, thumbURL); n > 0 {
+			s.db.Exec(`UPDATE posts SET video_bytes = 0 WHERE id = $1`, id)
+			s.db.Exec(`INSERT INTO audit_log (actor_id, action, target_type, details) VALUES ($1, 'takedown_video', 'post', $2)`,
+				userID, fmt.Sprintf("post %s: removed %d video file(s) from disk", id, n))
+		}
+	}
 	if pageID != nil {
 		// Mirrors CreatePost's post_count increment — without this, a page's
 		// displayed post count only ever grows, never reflecting deletions.
@@ -1565,7 +1606,10 @@ func (s *Service) LikePost(w http.ResponseWriter, r *http.Request) {
 		if parentID != nil {
 			notifType = "comment_like"
 		}
-		go s.notif.Create(authorID, userID, notifType, postID, "")
+		// AGORA-460: a like on a comment is about that comment.
+		commentID := ""
+		if parentID != nil { commentID = postID }
+		go s.notif.CreateOnComment(authorID, userID, notifType, postID, commentID, "")
 	}
 	// AGORA-158: federate the like if the target is a remote post. The
 	// plain heart button is always exactly a "like" reaction (AGORA-360).
@@ -1656,7 +1700,10 @@ func (s *Service) ReactPost(w http.ResponseWriter, r *http.Request) {
 			}
 			notifPostID = rootID
 		}
-		go s.notif.Create(authorID, userID, notifType, notifPostID, req.Type)
+		// AGORA-460: a reaction on a comment is about that comment.
+		commentID := ""
+		if parentID != nil { commentID = postID }
+		go s.notif.CreateOnComment(authorID, userID, notifType, notifPostID, commentID, req.Type)
 	}
 
 	if prevType != req.Type {
@@ -2606,11 +2653,11 @@ func (s *Service) CreateComment(w http.ResponseWriter, r *http.Request) {
 
 	// Notify post author (if not self)
 	if postAuthorID != userID {
-		go s.notif.Create(postAuthorID, userID, "post_comment", postID, "")
+		go s.notif.CreateOnComment(postAuthorID, userID, "post_comment", postID, id, "") // AGORA-460
 	}
 	// Notify comment author when someone replies to their comment (if different from post author and self)
 	if replyToAuthorID != "" && replyToAuthorID != userID && replyToAuthorID != postAuthorID {
-		go s.notif.Create(replyToAuthorID, userID, "comment_reply", postID, "")
+		go s.notif.CreateOnComment(replyToAuthorID, userID, "comment_reply", postID, id, "") // AGORA-460
 	}
 	go s.notifyMentions(req.Content, userID, postID)
 
@@ -2940,6 +2987,15 @@ type Post struct {
 	// Video (AGORA-119)
 	VideoURL      string `json:"video_url,omitempty"`
 	VideoThumbURL string `json:"video_thumb_url,omitempty"`
+	// AGORA-447: the author has pinned this post to their profile. Filled in by
+	// markPinned, like the video shape below.
+	Pinned bool `json:"pinned,omitempty"`
+	// AGORA-437: the video's shape, so a player can reserve the right space
+	// before it loads. Filled in by markVideoMeta rather than scanned (see
+	// enrichCustomHandles for why), and omitted while unknown.
+	VideoWidth      int `json:"video_width,omitempty"`
+	VideoHeight     int `json:"video_height,omitempty"`
+	VideoDurationMs int `json:"video_duration_ms,omitempty"`
 	// Page attribution (AGORA-109)
 	PageID     *string `json:"page_id,omitempty"`
 	PageSlug   *string `json:"page_slug,omitempty"`
@@ -3085,6 +3141,8 @@ func (s *Service) enrichCustomHandles(posts []Post) {
 		return
 	}
 	s.markPrivateAuthors(posts)
+	s.markVideoMeta(posts) // AGORA-437
+	s.markPinned(posts)    // AGORA-447
 	mentions := make([][]string, len(posts))
 	var names []string
 	for i, p := range posts {
@@ -3128,6 +3186,63 @@ func (s *Service) markPrivateAuthors(posts []Post) {
 	}
 	for i := range posts {
 		posts[i].AuthorProfilePrivate = private[posts[i].AuthorID]
+	}
+}
+
+// applyUploadedVideoMeta (AGORA-437) gives a new video post the shape its
+// transcode job measured, and (AGORA-444) the disk space it takes. It reads the job (scoped to this user and the exact
+// URL) rather than trusting the request, so clients need no change and can't
+// claim a size the file doesn't have. A post with no video, or one not made
+// by an upload of the user's own, is left alone.
+func (s *Service) applyUploadedVideoMeta(postID, userID, videoURL string) {
+	if videoURL == "" {
+		return
+	}
+	s.db.Exec(`
+		UPDATE posts SET video_width = j.video_width, video_height = j.video_height, video_duration_ms = j.video_duration_ms,
+		                 video_bytes = j.video_bytes
+		FROM video_transcode_jobs j
+		WHERE posts.id = $1 AND j.user_id = $2 AND j.video_url = $3 AND j.status = 'done'
+	`, postID, userID, videoURL)
+}
+
+// markVideoMeta (AGORA-437) fills a video post's width, height and duration in
+// one query over the already-scanned posts, for the same reason
+// enrichCustomHandles avoids a join (the column list is repeated across a dozen
+// SELECTs that all have to stay positionally in step with scanPosts). Like
+// markPrivateAuthors it runs from enrichCustomHandles, so every feed path gets
+// it. Posts with no video, or whose shape isn't known, are left untouched.
+func (s *Service) markVideoMeta(posts []Post) {
+	ids := make([]string, 0, len(posts))
+	for _, p := range posts {
+		if p.VideoURL != "" {
+			ids = append(ids, p.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	rows, err := s.db.Query(
+		`SELECT id, video_width, video_height, video_duration_ms FROM posts
+		  WHERE id = ANY($1::uuid[]) AND (video_width > 0 OR video_duration_ms > 0)`, pq.Array(ids))
+	if err != nil {
+		log.Printf("feed: markVideoMeta: %v", err)
+		return
+	}
+	defer rows.Close()
+	type shape struct{ w, h, d int }
+	byID := map[string]shape{}
+	for rows.Next() {
+		var id string
+		var sh shape
+		if rows.Scan(&id, &sh.w, &sh.h, &sh.d) == nil {
+			byID[id] = sh
+		}
+	}
+	for i := range posts {
+		if sh, ok := byID[posts[i].ID]; ok {
+			posts[i].VideoWidth, posts[i].VideoHeight, posts[i].VideoDurationMs = sh.w, sh.h, sh.d
+		}
 	}
 }
 

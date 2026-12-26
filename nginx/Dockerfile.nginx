@@ -1,4 +1,5 @@
-FROM nginx:1.25-alpine
+# 1.27.3 or newer is needed for "resolve" in an upstream (AGORA-476).
+FROM nginx:1.28-alpine
 
 COPY nginx.ssl.template  /etc/nginx/nginx.ssl.template
 COPY nginx.http.template /etc/nginx/nginx.http.template

@@ -274,9 +274,13 @@ export default function ProfilePage() {
   const albums: any[] = albumsData?.albums ?? []
   // Offset paging can repeat a post when a new one is published mid-scroll,
   // so de-duplicate by id across pages.
+  // AGORA-447: the first page also carries the author's pinned posts. They go at
+  // the top, marked, and are left out of the list below so none shows twice.
+  const pinnedPosts: any[] = postsData?.pages?.[0]?.pinned_posts ?? []
+  const pinnedIds = new Set(pinnedPosts.map((p: any) => p.id))
   const posts: any[]  = Array.from(
     new Map((postsData?.pages.flatMap(pg => pg.posts ?? []) ?? []).map((p: any) => [p.id, p])).values()
-  )
+  ).filter((p: any) => !pinnedIds.has(p.id))
 
   return (
     <>
@@ -616,8 +620,9 @@ export default function ProfilePage() {
         </div>
       ) : tab === 'posts' ? (
         <div className="space-y-4">
+          {pinnedPosts.map((p: any) => <PostCard key={`pinned-${p.id}`} post={p} invalidateKey={`user-posts`} showPinned />)}
           {posts.map((p: any) => <PostCard key={p.id} post={p} invalidateKey={`user-posts`} />)}
-          {posts.length === 0 && <div className="card p-6 text-center text-agora-400 text-sm">No posts yet.</div>}
+          {posts.length === 0 && pinnedPosts.length === 0 && <div className="card p-6 text-center text-agora-400 text-sm">No posts yet.</div>}
           <div ref={postsBottomRef} className="h-4" />
           {loadingMorePosts && <div className="text-center text-agora-400 text-sm py-2">Loading more…</div>}
           {morePostsFailed && !loadingMorePosts && (
@@ -660,13 +665,13 @@ export default function ProfilePage() {
               {wallQueueData.posts.map((p: any) => (
                 <div key={p.id} className="border border-agora-200 dark:border-agora-600 rounded-xl p-3 space-y-2">
                   <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-full bg-agora-200 dark:bg-agora-700 overflow-hidden flex-shrink-0">
+                    <Link to={`/profile/${p.author_username}`} className="w-7 h-7 rounded-full bg-agora-200 dark:bg-agora-700 overflow-hidden flex-shrink-0 block">
                       {p.author_avatar_url
                         ? <img src={p.author_avatar_url} alt="" className="w-full h-full object-cover" />
                         : <span className="w-full h-full flex items-center justify-center text-xs font-bold text-agora-600">{p.author_display_name?.[0]}</span>}
-                    </div>
+                    </Link>
                     <div>
-                      <span className="text-sm font-medium">{p.author_display_name ? renderName(p.author_display_name, p.author_emojis) : p.author_username}</span>
+                      <Link to={`/profile/${p.author_username}`} className="text-sm font-medium hover:underline">{p.author_display_name ? renderName(p.author_display_name, p.author_emojis) : p.author_username}</Link>
                       <span className="text-xs text-agora-400 ml-1">@{p.author_username}</span>
                     </div>
                   </div>

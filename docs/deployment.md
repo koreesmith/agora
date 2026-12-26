@@ -201,6 +201,18 @@ need a new native build.
 
 The instance now reports version `6.0.0` in NodeInfo.
 
+## Upgrading to v5.0.1
+
+Rebuild, don't just restart: `docker compose up -d --build`. Both nginx images
+change.
+
+* The proxies now follow the backend and frontend to a new container address.
+  Before, a restart could leave every request answering 502 until nginx was
+  restarted by hand (AGORA-476).
+* A display name or bio too long for Bluesky is shortened in the Bluesky
+  profile, which Bluesky otherwise discards whole (AGORA-475).
+* The instance reports version `5.0.1` in NodeInfo.
+
 ## Upgrading to v5.0.0
 
 v5.0.0 adds Reels: a full-screen feed of short videos and a way to make them.

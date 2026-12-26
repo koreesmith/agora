@@ -45,3 +45,7 @@ Bluesky accounts don't support Agora's friend system. There's no AT Protocol equ
 ## If you were already following someone through the Fediverse bridge
 
 Before native Bluesky support existed, the only way to reach a Bluesky account from Agora was through the [Bridgy Fed](https://fed.brid.gy/) bridge, which makes a Bluesky account show up as a Fediverse actor. If you're still following someone that way, their row on the **Connections → Fediverse** tab will offer a **"Migrate to Bluesky"** button. It creates a native Bluesky follow without unfollowing the bridged version, so you don't lose anything in the switch.
+
+## Your name and bio on Bluesky
+
+Bluesky allows a display name of up to 64 characters and a bio of up to 256. Agora keeps your full name and bio, but the copy it sends to Bluesky is shortened to fit, ending in "…". Without that, Bluesky would refuse the whole profile and your name and picture would disappear there.
